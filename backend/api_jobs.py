@@ -6,6 +6,8 @@ import uuid
 import zipfile
 import json
 import threading
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from concurrent.futures import ThreadPoolExecutor
 
 class ExportJobRequest(BaseModel):
@@ -30,6 +32,48 @@ UPLOAD_DIR = os.path.join(DATA_DIR, "uploads")
 os.makedirs(OUTPUT_DIR, exist_ok=True)
 
 _MAX_WORKERS = min(os.cpu_count() or 1, 4)
+
+
+def write_job_json(path, value):
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=path.parent) as directory:
+        staged = Path(directory) / path.name
+        with staged.open("w", encoding="utf-8") as file:
+            json.dump(value, file, ensure_ascii=False, indent=2)
+        os.replace(staged, path)
+
+
+def save_job_meta(job_id):
+    write_job_json(Path(OUTPUT_DIR) / job_id / "job_meta.json", jobs_db[job_id].copy())
+
+
+def load_jobs(*, recover_interrupted=False):
+    for meta_path in Path(OUTPUT_DIR).glob("*/job_meta.json"):
+        job_id = meta_path.parent.name
+        if not recover_interrupted and jobs_db.get(job_id, {}).get("status") in {"pending", "processing"}:
+            continue
+        try:
+            with meta_path.open(encoding="utf-8") as file:
+                job = json.load(file)
+        except (OSError, ValueError):
+            continue
+        if not isinstance(job, dict):
+            continue
+        if recover_interrupted and job.get("status") in {"pending", "processing"}:
+            try:
+                with meta_path.with_name("results.json").open(encoding="utf-8") as file:
+                    results = json.load(file)
+            except (OSError, ValueError):
+                results = None
+            if isinstance(results, list):
+                job.update(status="awaiting_assignment", progress=len(results), total=len(results))
+            else:
+                job.update(status="failed", error="Processing was interrupted. Start a new job.")
+            jobs_db[job_id] = job
+            save_job_meta(job_id)
+        else:
+            jobs_db[job_id] = job
 
 
 def _process_single_file(filename, project_path, job_dir, req):
@@ -123,11 +167,12 @@ def background_export_task(job_id: str, project_name: str, req: ExportJobRequest
                 except Exception as e:
                     print(f"Error processing file {filename}: {e}")
 
-        with open(os.path.join(job_dir, "results.json"), "w") as f:
-            json.dump(results, f)
-
+        write_job_json(Path(job_dir) / "results.json", results)
         jobs_db[job_id]["status"] = "awaiting_assignment"
 
     except Exception as e:
         jobs_db[job_id]["status"] = "failed"
         jobs_db[job_id]["error"] = str(e)
+    finally:
+        if job_id in jobs_db:
+            save_job_meta(job_id)

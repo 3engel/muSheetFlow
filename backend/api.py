@@ -18,7 +18,7 @@ from datetime import datetime
 
 # Wir importieren hier die existierende Logik für das Overlay
 from core.processor import generate_overlay
-from api_jobs import jobs_db, OUTPUT_DIR, background_export_task
+from api_jobs import jobs_db, OUTPUT_DIR, background_export_task, load_jobs, save_job_meta, write_job_json
 
 DATA_DIR = os.getenv("DATA_DIR", "../data")
 OUTPUT_DIR = os.path.join(DATA_DIR, "exports")
@@ -30,21 +30,7 @@ os.makedirs(OUTPUT_DIR, exist_ok=True)
 import json, os
 
 
-def _load_jobs():
-    if not os.path.exists(OUTPUT_DIR):
-        return
-    for job_id in os.listdir(OUTPUT_DIR):
-        if os.path.isdir(os.path.join(OUTPUT_DIR, job_id)):
-            meta_path = os.path.join(OUTPUT_DIR, job_id, "job_meta.json")
-            if os.path.exists(meta_path):
-                with open(meta_path, "r") as mf:
-                    try:
-                        jobs_db[job_id] = json.load(mf)
-                    except:
-                        pass
-
-
-_load_jobs()
+load_jobs(recover_interrupted=True)
 
 
 app = FastAPI(title="muSheetFlow API")
@@ -364,18 +350,6 @@ from api_jobs import ExportJobRequest, background_export_task, jobs_db, OUTPUT_D
 import uuid
 
 
-def _save_job_meta(job_id: str):
-    import json
-    import os
-    from api_jobs import OUTPUT_DIR, jobs_db
-
-    job_dir = os.path.join(OUTPUT_DIR, job_id)
-    os.makedirs(job_dir, exist_ok=True)
-    meta_path = os.path.join(job_dir, "job_meta.json")
-    with open(meta_path, "w") as mf:
-        json.dump(jobs_db.get(job_id, {}), mf, indent=2)
-
-
 @app.post("/projects/{project_name}/export")
 async def start_export(
     project_name: str, req: ExportJobRequest, background_tasks: BackgroundTasks
@@ -389,7 +363,7 @@ async def start_export(
         "total": 0,
         "target_language": req.target_language,
     }
-    _save_job_meta(job_id)
+    save_job_meta(job_id)
     background_tasks.add_task(background_export_task, job_id, project_name, req)
     return {"job_id": job_id}
 
@@ -425,7 +399,7 @@ async def list_jobs():
 
 @app.put("/jobs")
 async def refresh_jobs():
-    _load_jobs()
+    load_jobs()
     return {"status": "success", "message": "Jobs refreshed from disk"}
 
 
@@ -613,7 +587,7 @@ async def update_job_language(job_id: str, payload: dict = Body(...)):
         return Response(status_code=404)
 
     jobs_db[job_id]["target_language"] = lang
-    _save_job_meta(job_id)
+    save_job_meta(job_id)
 
     # re-map existing results!
     res_path = os.path.join(OUTPUT_DIR, job_id, "results.json")
@@ -631,8 +605,7 @@ async def update_job_language(job_id: str, payload: dict = Body(...)):
                         r["voice"] = info["voice"]
                         r["key"] = info["key"]
 
-                with open(res_path, "w") as out_mf:
-                    json.dump(results, out_mf, indent=2)
+                write_job_json(res_path, results)
             except Exception as e:
                 print("Failed to map", e)
     return {"status": "success", "language": lang}
@@ -646,8 +619,7 @@ async def save_job_results(job_id: str, payload: list = Body(...)):
     if job_id not in jobs_db:
         return Response(status_code=404)
     res_path = os.path.join(OUTPUT_DIR, job_id, "results.json")
-    with open(res_path, "w") as f:
-        json.dump(payload, f, indent=2)
+    write_job_json(res_path, payload)
     return {"status": "success"}
 
 
@@ -721,7 +693,7 @@ async def finalize_job(job_id: str, request: PackageRequest):
         raise HTTPException(409, str(exc)) from exc
     job["status"] = "completed"
     job["result_file"] = zip_name
-    _save_job_meta(job_id)
+    save_job_meta(job_id)
     return {"status": "success", "file": zip_name}
 
 
