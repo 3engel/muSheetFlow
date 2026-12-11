@@ -8,6 +8,7 @@ A full-stack application for processing and organizing music sheet documents. It
 - **OCR instrument extraction** — Automatically detect instrument names from sheet headers (English, German, Italian)
 - **Page transformations** — Rotation, splitting (left/right pages), cropping, deskewing, formatting, and contrast enhancement
 - **Instrument mapping** — Standardize multilingual instrument names with key and voice detection
+- **Voice splitting** — Review page groups and create separate PDFs that retain the source PDF's embedded title and author when available
 - **Overlay generation** — Visual comparison of multiple score versions
 - **Export pipeline** — Generate enhanced PDFs with searchable text layers
 - **Job tracking** — Background processing with real-time progress monitoring
@@ -99,6 +100,14 @@ Or start both at once:
 
 ```bash
 cd frontend && npm run start-all
+```
+
+### Backend Tests
+
+Install `backend/requirements.txt`, then run the tests from `backend/`:
+
+```bash
+python -m unittest discover -s tests -v
 ```
 
 ## Project Structure

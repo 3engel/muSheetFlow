@@ -153,12 +153,19 @@ def split_pdf_by_groups(
 ) -> list[str]:
     """
     Write one PDF per group into output_dir. Groups may select arbitrary
-    (non-contiguous) page indices. Returns the list of created filenames.
+    (non-contiguous) page indices. Copy the source title and author when present.
+    Returns the list of created filenames.
     """
     stem, _ = os.path.splitext(base_filename)
     created: list[str] = []
     src = fitz.open(pdf_path)
     try:
+        source_metadata = src.metadata or {}
+        voice_metadata = {
+            field: source_metadata[field]
+            for field in ("title", "author")
+            if source_metadata.get(field)
+        }
         for g in groups:
             pages = g.get("pages") or []
             if not pages:
@@ -169,6 +176,9 @@ def split_pdf_by_groups(
                 for p in pages:
                     if 0 <= p < src.page_count:
                         out.insert_pdf(src, from_page=p, to_page=p)
+
+                if voice_metadata:
+                    out.set_metadata(voice_metadata)
 
                 safe_name = _sanitize_filename(g.get("name") or "Voice")
                 target = _unique_filename(output_dir, f"{stem}_{safe_name}.pdf")
