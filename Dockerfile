@@ -38,5 +38,6 @@ LABEL org.opencontainers.image.source=https://github.com/3engel/muSheetFlow
 
 COPY backend/ .
 COPY --from=frontend-build /frontend/dist ./static
+RUN chmod -R a+rX /app
 
 CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000"]
