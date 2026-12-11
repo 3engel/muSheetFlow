@@ -146,3 +146,20 @@ muSheetFlow/
 5. **Enhance** — Dynamic contrast optimization
 6. **OCR** — Extract instrument name from the top section of each page
 7. **Reconstruct** — Embed images into PDF with searchable text layer
+
+## Local voice-analysis benchmark
+
+From `backend/`, run `python benchmark_voices.py /path/to/score.pdf --language English`.
+The command prints JSON with the page count, detected parts and groups, unknown
+pages, possible duplicates and processing time. Page indices are zero-based.
+
+Use `--expected /path/to/reference.json` to count pages requiring a correction.
+The reference must assign every page exactly once, using the same labels as the
+selected language. A page counts once if its label or its ordered group differs.
+Without a reference, the correction count is `null`.
+
+```json
+{"groups":[{"instrument":"Clarinet","voice":"2","key":"Bb","pages":[0,1]}]}
+```
+
+Keep real score PDFs and their evaluation files outside the repository.
