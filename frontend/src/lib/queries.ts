@@ -201,16 +201,14 @@ export const splitVoicesMutationOptions = () => {
       projectName,
       filename,
       groups,
-      deleteOriginal,
     }: {
       projectName: string;
       filename: string;
       groups: Pick<VoiceGroup, "name" | "pages">[];
-      deleteOriginal: boolean;
     }) => {
       const res = await api.post<{ status: string; created_files: string[] }>(
         `/projects/${encodeURIComponent(projectName)}/files/${encodeURIComponent(filename)}/split-voices`,
-        { groups, delete_original: deleteOriginal },
+        { groups },
       );
       return res.data;
     },

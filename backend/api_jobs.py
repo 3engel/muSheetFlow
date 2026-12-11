@@ -1,3 +1,4 @@
+from core.project_files import pdf_filename, split_source_marker
 from pydantic import BaseModel
 from typing import List, Optional, Dict
 import os
@@ -90,7 +91,10 @@ def background_export_task(job_id: str, project_name: str, req: ExportJobRequest
 
         jobs_db[job_id]["status"] = "processing"
 
-        pdf_files = [f for f in os.listdir(project_path) if f.endswith(".pdf")]
+        pdf_files = [
+            f for f in os.listdir(project_path)
+            if pdf_filename(f) and not split_source_marker(project_path, f).is_file()
+        ]
         pdf_files.sort()
         jobs_db[job_id]["total"] = len(pdf_files)
         jobs_db[job_id]["progress"] = 0

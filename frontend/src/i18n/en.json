@@ -84,7 +84,6 @@
     "moveRight": "Move to next group",
     "removeGroup": "Remove group",
     "addGroup": "New group",
-    "deleteOriginal": "Delete original file after split",
     "cancel": "Cancel",
     "split": "Split",
     "splitting": "Splitting…",

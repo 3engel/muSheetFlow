@@ -63,7 +63,6 @@ export default function SplitByVoicesDialog({
 }) {
   const { t } = useTranslation();
   const [groups, setGroups] = useState<LocalGroup[]>([]);
-  const [deleteOriginal, setDeleteOriginal] = useState(false);
   const [pageCount, setPageCount] = useState<number>(0);
 
   const analyzeMutation = useMutation(analyzeVoicesMutationOptions());
@@ -72,7 +71,6 @@ export default function SplitByVoicesDialog({
   useEffect(() => {
     if (!open) {
       setGroups([]);
-      setDeleteOriginal(false);
       setPageCount(0);
       return;
     }
@@ -156,7 +154,6 @@ export default function SplitByVoicesDialog({
         projectName: project,
         filename,
         groups: payload,
-        deleteOriginal,
       },
       {
         onSuccess: (data) => {
@@ -276,17 +273,6 @@ export default function SplitByVoicesDialog({
               </Button>
             </div>
           )}
-        </div>
-
-        <div className="flex items-center gap-2 pt-2">
-          <Checkbox
-            id="voice-split-delete-original"
-            checked={deleteOriginal}
-            onCheckedChange={(v) => setDeleteOriginal(v === true)}
-          />
-          <Label htmlFor="voice-split-delete-original">
-            {t("voiceSplit.deleteOriginal")}
-          </Label>
         </div>
 
         {!validation.ok && !isAnalyzing && groups.length > 0 && (

@@ -1,7 +1,9 @@
 import PIL.Image
 
 PIL.Image.MAX_IMAGE_PIXELS = None
-from fastapi import FastAPI, File, UploadFile, Form, Body
+from fastapi import FastAPI, File, UploadFile, Form, Body, HTTPException
+from pathlib import Path
+from core.project_files import pdf_filename, save_uploaded_pdf, mark_split_source, split_source_marker
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response
@@ -117,9 +119,14 @@ async def upload_files(project_name: str, files: List[UploadFile] = File(...)):
 
     saved_files = []
     for file in files:
-        file_path = os.path.join(project_path, file.filename)
-        with open(file_path, "wb") as buffer:
-            shutil.copyfileobj(file.file, buffer)
+        if not pdf_filename(file.filename):
+            raise HTTPException(400, "A PDF filename is required")
+        try:
+            save_uploaded_pdf(file.file, Path(project_path) / file.filename)
+        except FileExistsError:
+            raise HTTPException(409, f"A file named {file.filename} already exists")
+        except (ValueError, RuntimeError):
+            raise HTTPException(400, f"{file.filename} is not a readable PDF")
         saved_files.append(file.filename)
 
     return {"status": "success", "saved_files": saved_files}
@@ -133,13 +140,14 @@ async def list_files(project_name: str):
 
     files = []
     for f in os.listdir(project_path):
-        if not f.endswith(".pdf"):
+        if not pdf_filename(f):
             continue
 
         file_path = os.path.join(project_path, f)
         files.append(
             {
                 "filename": f,
+                "split_source": split_source_marker(project_path, f).is_file(),
                 "size": os.path.getsize(file_path),
                 "created_at": datetime.fromtimestamp(
                     os.path.getctime(file_path)
@@ -158,7 +166,7 @@ class VoiceGroupIn(BaseModel):
 
 class SplitVoicesRequest(BaseModel):
     groups: List[VoiceGroupIn]
-    delete_original: bool = False
+    delete_original: bool = False  # Accepted for compatibility with existing clients.
 
 
 @app.post("/projects/{project_name}/files/{filename}/analyze-voices")
@@ -189,6 +197,10 @@ async def split_voices(
 ):
     from core.voice_split import split_pdf_by_groups
 
+    if req.delete_original:
+        raise HTTPException(400, "Splitting retains the original PDF")
+    if not pdf_filename(filename):
+        raise HTTPException(400, "A PDF filename is required")
     project_path = os.path.join(UPLOAD_DIR, project_name)
     pdf_path = os.path.join(project_path, filename)
     if not os.path.exists(pdf_path):
@@ -202,11 +214,8 @@ async def split_voices(
             output_dir=project_path,
             base_filename=filename,
         )
-        if req.delete_original and created:
-            try:
-                os.remove(pdf_path)
-            except OSError:
-                pass
+        if created:
+            mark_split_source(project_path, filename)
         return {"status": "success", "created_files": created}
     except Exception as e:
         return Response(status_code=500, content=str(e))
@@ -223,6 +232,8 @@ async def delete_files(project_name: str, files: List[str] = Body(...)):
         file_path = os.path.join(project_path, file)
         if os.path.exists(file_path):
             os.remove(file_path)
+            if pdf_filename(file):
+                split_source_marker(project_path, file).unlink(missing_ok=True)
             deleted_files.append(file)
 
     return {"status": "success", "deleted_files": deleted_files}
@@ -239,7 +250,7 @@ async def get_overlay(
     if not os.path.exists(project_path):
         return Response(status_code=404)
 
-    pdf_files = [f for f in os.listdir(project_path) if f.endswith(".pdf")]
+    pdf_files = [f for f in os.listdir(project_path) if pdf_filename(f)]
     pdf_files.sort()
 
     if single_file and pdf_files:
@@ -294,7 +305,7 @@ async def batch_preview(project_name: str, req: BatchPreviewRequest):
     if not os.path.exists(project_path):
         return {"error": "Project not found"}
 
-    pdf_files = [f for f in os.listdir(project_path) if f.endswith(".pdf")]
+    pdf_files = [f for f in os.listdir(project_path) if pdf_filename(f)]
     results = []
 
     for filename in sorted(pdf_files):
@@ -580,7 +591,7 @@ async def list_projects():
     for d in os.listdir(UPLOAD_DIR):
         d_path = os.path.join(UPLOAD_DIR, d)
         if os.path.isdir(d_path):
-            file_count = len([f for f in os.listdir(d_path) if f.endswith(".pdf")])
+            file_count = len([f for f in os.listdir(d_path) if pdf_filename(f)])
             projects.append({"name": d, "file_count": file_count})
     projects.sort(key=lambda x: x["name"])
     return projects
