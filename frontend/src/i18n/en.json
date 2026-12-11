@@ -70,6 +70,10 @@
     "deleted": "Files deleted successfully!"
   },
   "voiceSplit": {
+    "needsReview": "Check page assignment",
+    "possibleDuplicate": "Possible identical copy",
+    "includeGroup": "Create PDF for this group",
+    "kinds": {"score": "Conductor score", "cover": "Cover", "instrument_list": "Instrument list", "advertisement": "Advertisement", "unknown": "Unidentified page"},
     "title": "Split by voices — {{filename}}",
     "description": "The PDF is analyzed page by page via OCR. Consecutive pages with the same header are merged into a voice group. You can move pages between groups, rename groups, or add new groups.",
     "analyzing": "Analyzing pages…",

@@ -37,6 +37,8 @@ export type FileInfo = {
 }
 
 export type VoiceGroup = {
+  kind?: "part" | "score" | "cover" | "instrument_list" | "advertisement" | "unknown"
+  needs_review?: boolean
   name: string
   instrument: string
   voice: string
@@ -47,6 +49,7 @@ export type VoiceGroup = {
 }
 
 export type VoiceAnalysis = {
+  duplicate_candidates?: { groups: number[]; reason: string }[]
   groups: VoiceGroup[]
   page_count: number
 }

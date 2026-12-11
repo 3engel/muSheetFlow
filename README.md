@@ -26,7 +26,7 @@ A full-stack application for processing and organizing music sheet documents. It
 ### Prerequisites
 
 - Docker & Docker Compose **or**
-- Python 3.x + Node.js 18+ + Tesseract OCR (`apt install tesseract-ocr tesseract-ocr-deu tesseract-ocr-ita`)
+- Python 3.x + Node.js 18+ + Tesseract OCR (`apt install tesseract-ocr tesseract-ocr-deu tesseract-ocr-ita tesseract-ocr-fra`)
 
 ### Run with Docker (production)
 
@@ -163,3 +163,10 @@ Without a reference, the correction count is `null`.
 ```
 
 Keep real score PDFs and their evaluation files outside the repository.
+
+Voice analysis uses the PDF header text when available and falls back to local
+Tesseract for image-based pages. A continuation without an instrument heading
+requires consecutive page numbering and agreement with any explicit page total.
+Ambiguous pages and visually identical groups are flagged for review. The
+review also distinguishes explicitly labelled covers, conductor scores,
+instrument lists and advertisements.

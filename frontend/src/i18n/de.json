@@ -70,6 +70,10 @@
     "deleted": "Dateien erfolgreich gelöscht!"
   },
   "voiceSplit": {
+    "needsReview": "Seitenzuordnung prüfen",
+    "possibleDuplicate": "Mögliche identische Kopie",
+    "includeGroup": "PDF für diese Gruppe erstellen",
+    "kinds": {"score": "Dirigentenpartitur", "cover": "Deckblatt", "instrument_list": "Instrumentenverzeichnis", "advertisement": "Werbung", "unknown": "Unbekannte Seite"},
     "title": "Nach Stimmen trennen — {{filename}}",
     "description": "Das PDF wird seitenweise per OCR analysiert. Konsekutive Seiten mit demselben Header werden zu einer Stimm-Gruppe zusammengefasst. Du kannst Seiten zwischen Gruppen verschieben, Gruppen umbenennen oder neue Gruppen anlegen.",
     "analyzing": "Analysiere Seiten…",

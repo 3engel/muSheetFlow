@@ -28,7 +28,7 @@ def benchmark(pdf, language, expected=None):
     elapsed = perf_counter() - start
     groups = [{field: group[field] for field in ("instrument", "voice", "key", "pages")}
               for group in analysis["groups"]]
-    unknown = [page for group in groups if group["instrument"] == "Unknown_Instrument"
+    unknown = [page for group in analysis["groups"] if group.get("kind", "unknown") == "unknown" and group["instrument"] == "Unknown_Instrument"
                for page in group["pages"]]
     labels = Counter((g["instrument"], g["voice"], g["key"]) for g in groups
                      if g["instrument"] != "Unknown_Instrument")
@@ -38,6 +38,8 @@ def benchmark(pdf, language, expected=None):
                            for label in labels],
         "groups": groups,
         "unknown_pages": unknown,
+        "review_pages": [page for group in analysis["groups"] if group.get("needs_review")
+                         for page in group["pages"]],
         "potential_duplicates": analysis.get("duplicate_candidates", [
             {**dict(zip(("instrument", "voice", "key"), label)), "group_count": count}
             for label, count in labels.items() if count > 1

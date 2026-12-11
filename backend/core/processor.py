@@ -336,7 +336,7 @@ def auto_deskew_cropped(image_pil, max_angle=3.0):
     )
 
 
-def extract_instrument_name_ocr(image_pil, target_language="English"):
+def read_header_ocr(image_pil):
     """Crops the top 15% of the first page to OCR the instrument name."""
     w, h = image_pil.size
     top_region = image_pil.crop((0, 0, w, int(h * 0.15)))
@@ -352,9 +352,11 @@ def extract_instrument_name_ocr(image_pil, target_language="English"):
     _, thresh = cv2.threshold(cv_img, 150, 255, cv2.THRESH_BINARY)
     # psm 4: Assume a single column of text of variable sizes (oder 6 für uniform block).
     # Das ist extrem viel schneller als der standard (psm 3), der das ganze Bild analysiert.
-    text = pytesseract.image_to_string(thresh, lang="eng+deu+ita", config="--psm 4")
+    return pytesseract.image_to_string(thresh, lang="eng+deu+ita+fra", config="--psm 4")
 
-    cleaned_text = " ".join(text.split())
+
+def extract_instrument_name_ocr(image_pil, target_language="English"):
+    cleaned_text = " ".join(read_header_ocr(image_pil).split())
     return standardize_name(cleaned_text, target_language=target_language), cleaned_text
 
 

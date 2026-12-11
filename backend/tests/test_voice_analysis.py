@@ -1,0 +1,79 @@
+import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+
+import fitz
+
+from core.mapping import DEFAULT_MAPPING, standardize_header
+from core.voice_split import analyze_pdf_voices
+
+
+class VoiceAnalysisTests(unittest.TestCase):
+    def test_recognizes_localized_headings_and_rejects_ambiguous_text(self):
+        for text, label in (
+            ("Cl. 2 in B♭", ("Clarinet", "2", "Bb")),
+            ("Clarinetto II", ("Clarinet", "2", "")),
+            ("Clarinette 3 en Sib", ("Clarinet", "3", "Bb")),
+            ("F Horn 1", ("Horn", "1", "F")),
+            ("Klarinette 1", ("Clarinet", "1", "")),
+            ("Clarinet 3 page 2", None),
+            ("Flute / Piccolo", None),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(standardize_header(text, "English", DEFAULT_MAPPING), label)
+
+    def test_groups_numbered_continuations_and_finds_only_matching_copies(self):
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "synthetic.pdf"
+            rows = [
+                ("Cover page", "Demo"),
+                ("Full Score", "Conductor"),
+                ("Clarinet 2 in Bb\nPage 1/2", "Music A"),
+                ("Page 2/2", "Music B"),
+                ("Clarinet 2 in Bb\nPage 1/2", "Music A"),
+                ("Page 2/2", "Music B"),
+                ("Clarinet 2 in Bb\nPage 1/1", "Different music"),
+                ("Unexpected heading\nPage 2/2", "Ambiguous"),
+                ("Instrument list\nFlute", "Contents"),
+                ("Advertisement", "Back matter"),
+                ("Flute 1", "Digital"),
+            ]
+            with fitz.open() as pdf:
+                for heading, music in rows:
+                    page = pdf.new_page()
+                    page.insert_text((50, 50), heading, fontsize=16)
+                    page.insert_text((50, 200), music)
+                page = pdf.new_page()
+                pixmap = pdf[10].get_pixmap(dpi=60)
+                page.insert_image(page.rect, pixmap=pixmap)
+                pdf.save(path)
+            with patch("core.voice_split.read_header_ocr", return_value="Trompette 3 en Sib") as ocr:
+                result = analyze_pdf_voices(str(path), "English", include_thumbnails=False)
+                ocr.assert_called_once()
+
+        groups = result["groups"]
+        self.assertEqual([g["pages"] for g in groups],
+                         [[0], [1], [2, 3], [4, 5], [6], [7], [8], [9], [10], [11]])
+        self.assertEqual([g["kind"] for g in groups],
+                         ["cover", "score", "part", "part", "part", "unknown",
+                          "instrument_list", "advertisement", "part", "part"])
+        self.assertTrue(groups[5]["needs_review"])
+        self.assertEqual(groups[-1]["instrument"], "Trumpet")
+        self.assertEqual(groups[-1]["voice"], "3")
+        self.assertEqual(result["duplicate_candidates"],
+                         [{"groups": [2, 3], "reason": "identical_rendering"}])
+
+    def test_does_not_merge_same_label_without_continuation_evidence(self):
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "two-versions.pdf"
+            with fitz.open() as pdf:
+                for body in ("Version A", "Version B"):
+                    page = pdf.new_page()
+                    page.insert_text((50, 50), "Flute 1")
+                    page.insert_text((50, 200), body)
+                pdf.save(path)
+            result = analyze_pdf_voices(str(path), "English", include_thumbnails=False)
+        self.assertEqual([g["pages"] for g in result["groups"]], [[0], [1]])
+        self.assertTrue(result["groups"][1]["needs_review"])
+        self.assertFalse(result["duplicate_candidates"])
