@@ -26,12 +26,14 @@ def benchmark(pdf, language, expected=None):
     start = perf_counter()
     analysis = analyze_pdf_voices(str(pdf), target_language=language, include_thumbnails=False)
     elapsed = perf_counter() - start
-    groups = [{field: group[field] for field in ("instrument", "voice", "key", "pages")}
-              for group in analysis["groups"]]
+    groups = [
+        {field: group[field] for field in ("instrument", "voice", "key", "pages", "kind") if field in group}
+        for group in analysis["groups"]
+    ]
     unknown = [page for group in analysis["groups"] if group.get("kind", "unknown") == "unknown" and group["instrument"] == "Unknown_Instrument"
                for page in group["pages"]]
     labels = Counter((g["instrument"], g["voice"], g["key"]) for g in groups
-                     if g["instrument"] != "Unknown_Instrument")
+                     if g.get("kind", "part") == "part" and g["instrument"] != "Unknown_Instrument")
     report = {
         "page_count": analysis["page_count"],
         "detected_parts": [dict(zip(("instrument", "voice", "key"), label))
