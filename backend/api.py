@@ -3,6 +3,7 @@ import PIL.Image
 PIL.Image.MAX_IMAGE_PIXELS = None
 from fastapi import FastAPI, File, UploadFile, Form, Body, HTTPException
 from pathlib import Path
+from core.export_package import PackageRequest, build_export_plan, metadata_defaults, write_export_zip
 from core.project_files import pdf_filename, save_uploaded_pdf, mark_split_source, split_source_marker
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
@@ -474,7 +475,7 @@ async def download_single_job_file(job_id: str, temp_file: str, instrument: str)
     pdf_doc = fitz.open(src_pdf)
     metadata = pdf_doc.metadata
     
-    metadata["title"] = project_name
+    metadata["title"] = metadata.get("title") or project_name
     metadata["subject"] = safe_instrument
     metadata["keywords"] = safe_instrument
     
@@ -665,52 +666,63 @@ async def get_job_results(job_id: str):
     return []
 
 
-@app.post("/jobs/{job_id}/finalize")
-async def finalize_job(job_id: str, payload: dict):
-    # payload is {"assignments": {"file.pdf": "Trumpet 1 Bb"}}
-    from api_jobs import OUTPUT_DIR, jobs_db
-    import os, zipfile, shutil
-
+def _job_package_paths(job_id):
     if job_id not in jobs_db:
-        return Response(status_code=404)
+        raise HTTPException(404, "Job not found")
+    job = jobs_db[job_id]
+    return job, Path(OUTPUT_DIR) / job_id, Path(UPLOAD_DIR) / job["project"]
 
-    job_dir = os.path.join(OUTPUT_DIR, job_id)
-    project_name = jobs_db[job_id]["project"]
 
-    zip_path = os.path.join(OUTPUT_DIR, f"{project_name}_export_{job_id[:8]}.zip")
+@app.get("/jobs/{job_id}/export-defaults")
+async def job_export_defaults(job_id: str):
+    job, job_dir, project_dir = _job_package_paths(job_id)
+    filenames = sorted(path.name for path in job_dir.iterdir()
+                       if pdf_filename(path.name) and path.is_file()) if job_dir.is_dir() else []
+    metadata, conflicts = metadata_defaults(job["project"], job_dir, filenames)
+    originals = sorted(
+        ({"filename": path.name, "split_source": split_source_marker(project_dir, path.name).is_file()}
+         for path in project_dir.iterdir() if pdf_filename(path.name) and path.is_file()),
+        key=lambda file: (not file["split_source"], file["filename"]),
+    ) if project_dir.is_dir() else []
+    return {"metadata": metadata, "metadata_conflicts": conflicts, "originals": originals}
 
-    _ALLOWED_PUNCT = set(" -_.,()'+")
-    with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zipf:
-        for temp_file, instr in payload.get("assignments", {}).items():
-            src_pdf = os.path.join(job_dir, temp_file)
-            if os.path.exists(src_pdf):
-                safe_instrument = "".join(
-                    c for c in instr if c.isalpha() or c.isdigit() or c in _ALLOWED_PUNCT
-                ).strip()
-                if not safe_instrument:
-                    safe_instrument = "Unknown"
-                
-                
-                pdf_doc = fitz.open(src_pdf)
-                metadata = pdf_doc.metadata
-                metadata["title"] = project_name
-                
-                metadata["subject"] = safe_instrument
-                metadata["keywords"] = safe_instrument
-                pdf_doc.set_metadata(metadata)
-                
-                pdf_doc.saveIncr()
-                pdf_doc.close()
-                
-                target_filename = f"{project_name} - {safe_instrument}.pdf"
-                
-                zipf.write(src_pdf, target_filename)
 
-    jobs_db[job_id]["status"] = "completed"
-    jobs_db[job_id]["result_file"] = f"{project_name}_export_{job_id[:8]}.zip"
+def _plan_job_package(job_id, request):
+    job, job_dir, project_dir = _job_package_paths(job_id)
+    try:
+        preview = build_export_plan(job["project"], job_dir, project_dir, request)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    return job, job_dir, project_dir, preview
+
+
+@app.post("/jobs/{job_id}/export-preview")
+async def preview_job_export(job_id: str, request: PackageRequest):
+    return _plan_job_package(job_id, request)[3]
+
+
+@app.post("/jobs/{job_id}/finalize")
+async def finalize_job(job_id: str, request: PackageRequest):
+    job, job_dir, project_dir, preview = _plan_job_package(job_id, request)
+    # The historical API accepted assignment strings without a preview.
+    legacy = request.options == PackageRequest(assignments={}).options and all(
+        isinstance(assignment, str) for assignment in request.assignments.values()
+    )
+    if (request.preview_id is not None or not legacy) and request.preview_id != preview["preview_id"]:
+        raise HTTPException(409, "Preview the current export paths before finalizing")
+
+    if not legacy and preview["metadata_conflicts"]:
+        raise HTTPException(422, "Confirm conflicting embedded metadata before finalizing")
+
+    zip_name = f"export-{job_id}.zip"
+    try:
+        write_export_zip(Path(OUTPUT_DIR) / zip_name, job_dir, project_dir, preview["manifest"])
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    job["status"] = "completed"
+    job["result_file"] = zip_name
     _save_job_meta(job_id)
-
-    return {"status": "success", "file": jobs_db[job_id]["result_file"]}
+    return {"status": "success", "file": zip_name}
 
 
 @app.delete("/jobs/{job_id}")
@@ -724,7 +736,7 @@ async def delete_job(job_id: str):
 
     # try to delete zip
     for f in os.listdir(OUTPUT_DIR):
-        if f.endswith(f"{job_id[:8]}.zip"):
+        if f == f"export-{job_id}.zip" or f.endswith(f"{job_id[:8]}.zip"):
             try:
                 os.remove(os.path.join(OUTPUT_DIR, f))
             except:

@@ -9,6 +9,7 @@ import fitz
 
 from core.mapping import load_mapping, standardize_header
 from core.processor import pdf_page_to_image, read_header_ocr
+from core.score_metadata import read_score_metadata, write_score_metadata
 
 
 def _format_group_name(instrument: str, voice: str, key: str) -> str:
@@ -233,12 +234,7 @@ def split_pdf_by_groups(
     created: list[str] = []
     src = fitz.open(pdf_path)
     try:
-        source_metadata = src.metadata or {}
-        voice_metadata = {
-            field: source_metadata[field]
-            for field in ("title", "author")
-            if source_metadata.get(field)
-        }
+        voice_metadata = read_score_metadata(src)
         for g in groups:
             pages = g.get("pages") or []
             if not pages:
@@ -251,7 +247,7 @@ def split_pdf_by_groups(
                         out.insert_pdf(src, from_page=p, to_page=p)
 
                 if voice_metadata:
-                    out.set_metadata(voice_metadata)
+                    write_score_metadata(out, voice_metadata)
 
                 safe_name = _sanitize_filename(g.get("name") or "Voice")
                 target = _unique_filename(output_dir, f"{stem}_{safe_name}.pdf")

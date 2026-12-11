@@ -1,3 +1,4 @@
+from core.score_metadata import read_score_metadata, write_score_metadata
 import PIL.Image
 
 PIL.Image.MAX_IMAGE_PIXELS = None
@@ -590,6 +591,9 @@ def process_pdf_document_pct(
                 except Exception as e:
                     print(f"OCR Error auf Seite {page_num}: {e}")
 
+    score_metadata = read_score_metadata(pdf_document)
+    if score_metadata:
+        write_score_metadata(output_pdf, score_metadata)
     out_bytes = output_pdf.tobytes()
     pdf_document.close()
     output_pdf.close()
