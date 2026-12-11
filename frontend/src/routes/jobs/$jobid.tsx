@@ -1,3 +1,4 @@
+import ScoreExportDialog from "@/components/jobs/ScoreExportDialog";
 import {
   Select,
   SelectContent,
@@ -7,23 +8,19 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 
 import { createFileRoute } from "@tanstack/react-router";
 import {
-  AlertTriangle,
   Car,
   Download,
   Loader2,
-  Package,
   Save,
 } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import {
   jobDetailsQueryOptions,
   jobResultsQueryOptions,
   mappingsQueryOptions,
-  jobFinalizeMutationOptions,
   jobLanguageMutationOptions,
   jobResultsMutationOptions,
 } from "../../lib/queries";
@@ -70,7 +67,6 @@ import {
   FieldLabel,
 } from "@/components/ui/field";
 import { Label } from "@/components/ui/label";
-import { cn } from "@/lib/utils";
 
 export const Route = createFileRoute("/jobs/$jobid")({
   component: RouteComponent,
@@ -111,17 +107,6 @@ function RouteComponent() {
   const mutateJobLanguage = useMutation(jobLanguageMutationOptions());
   const mutateJobResults = useMutation(jobResultsMutationOptions());
 
-  const mutateJobFinalize = useMutation({
-    ...jobFinalizeMutationOptions(),
-    onSuccess: () => {
-      queryClient.invalidateQueries({
-        queryKey: ["jobs"],
-        refetchType: "all",
-      });
-      toast.success(t("jobDetail.finalized"));
-    },
-  });
-
   const instrumentsList = Array.from(
     new Set(
       mappings
@@ -144,46 +129,25 @@ function RouteComponent() {
     isLoadingJobResults ||
     isLoadingMappings ||
     mutateJobLanguage.isPending ||
-    mutateJobResults.isPending ||
-    mutateJobFinalize.isPending;
+    mutateJobResults.isPending;
 
   const handleAssignment = (
     index: number,
-    field: "instrument" | "voice" | "key",
+    field: "instrument" | "voice" | "key" | "clef",
     val: string,
   ) => {
     setResults((prev) => {
       const copy = [...prev];
-      copy[index][field] = val;
+      copy[index] = { ...copy[index], [field]: val };
       return copy;
     });
   };
 
-  const getPreviewFileName = useMemo(
-    () => (r: JobResult) => {
-      return `${jobDetails.project} - ${getInstrumentVoiceKeyName(r)}.pdf`.trim();
-    },
-    [jobDetails.project],
-  );
-
-    const getInstrumentVoiceKeyName = useMemo(
-    () => (r: JobResult) => {
-      const instrumentPart = r.instrument ? `${r.instrument} ` : "";
-      const voicePart = r.voice ? `${r.voice} ` : "";
-      const keyPart = r.key ? `${r.key}` : "";
-      return `${instrumentPart}${voicePart}${keyPart}`.trim();
-    },
-    [jobDetails.project],
-  );
-
-  const duplicateNames = useMemo(() => {
-    const names = results.map(getPreviewFileName);
-    const nameCounts: Record<string, number> = {};
-    names.forEach((n) => {
-      nameCounts[n] = (nameCounts[n] || 0) + 1;
-    });
-    return Object.keys(nameCounts).filter((n) => nameCounts[n] > 1);
-  }, [results, getPreviewFileName]);
+  const downloadUrl = (result: JobResult) => {
+    const instrument = [result.instrument, result.voice, result.key].filter(Boolean).join(" ");
+    const params = new URLSearchParams({ temp_file: result.temp_file, instrument });
+    return `${API_BASE_URL}/jobs/${jobid}/download_single?${params}`;
+  };
 
   useEffect(() => {
     setIsPreviewOpen(selectedResult !== null);
@@ -294,18 +258,14 @@ function RouteComponent() {
             )}
             {t("jobDetail.save")}
           </Button>
-          <Button
-            size="lg"
-            onClick={() => mutateJobFinalize.mutate({ jobId: jobid, results })}
-            disabled={mutateJobFinalize.isPending || duplicateNames.length > 0}
-          >
-            {mutateJobFinalize.isPending ? (
-              <Loader2 className="animate-spin" />
-            ) : (
-              <Package />
-            )}
-            {t("jobDetail.finalize")}
-          </Button>
+          <ScoreExportDialog
+            jobId={jobid}
+            results={results}
+            onComplete={() => {
+              queryClient.invalidateQueries({ queryKey: ["jobs"], refetchType: "all" });
+              toast.success(t("jobDetail.finalized"));
+            }}
+          />
           {jobDetails.status === "completed" && jobDetails.result_file && (
             <Button
               size="lg"
@@ -324,27 +284,11 @@ function RouteComponent() {
           )}
         </div>
 
-        {duplicateNames.length > 0 && (
-          <Alert variant="destructive">
-            <AlertTriangle className="h-4 w-4" />
-            <AlertTitle>{t("jobDetail.duplicateNamesTitle")}</AlertTitle>
-            <AlertDescription>
-              {t("jobDetail.duplicateNamesDesc")}
-            </AlertDescription>
-          </Alert>
-        )}
       </div>
       <ScrollArea className="flex-1 grow min-h-90 w-full">
         <div className="grid grid-cols-1 lg:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 3xl:grid-cols-5 gap-4">
           {results.map((r, idx) => (
-            <Card
-              className={cn(
-                "pt-0",
-                duplicateNames.includes(getPreviewFileName(r)) &&
-                  "border-destructive border-2",
-              )}
-              key={idx}
-            >
+            <Card className="pt-0" key={r.temp_file}>
               <div className="w-full h-40 overflow-hidden border cursor-zoom-in hover:opacity-80 relative">
                 <img
                   src={`${API_BASE_URL}/exports/${jobid}/${r.temp_file.replace(".pdf", "_thumb.jpg")}`}
@@ -359,13 +303,13 @@ function RouteComponent() {
               </div>
               <CardHeader>
                 <CardDescription>
-                  {t("jobDetail.exportFilename")}
+                  {t("scoreExport.sourceFile")}
                 </CardDescription>
                 <CardTitle
                   className="text-xs truncate"
-                  title={getPreviewFileName(r)}
+                  title={r.original_filename}
                 >
-                  {getPreviewFileName(r)}
+                  {r.original_filename}
                 </CardTitle>
               </CardHeader>
               <CardContent>
@@ -473,6 +417,13 @@ function RouteComponent() {
                     }
                   />
                 </div>
+                <Input
+                  aria-label={t("scoreExport.clef")}
+                  placeholder={t("scoreExport.clef")}
+                  value={r.clef || ""}
+                  onChange={(event) => handleAssignment(idx, "clef", event.target.value)}
+                  className="mt-2"
+                />
               </CardContent>
               <CardFooter>
                 <Button
@@ -481,8 +432,8 @@ function RouteComponent() {
                   className="w-full"
                   render={
                     <a
-                      href={`${API_BASE_URL}/jobs/${jobid}/download_single?temp_file=${r.temp_file}&instrument=${getInstrumentVoiceKeyName(r)}`}
-                      download={getPreviewFileName(r)}
+                      href={downloadUrl(r)}
+                      download
                     />
                   }
                 >

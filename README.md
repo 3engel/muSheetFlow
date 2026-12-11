@@ -170,3 +170,30 @@ requires consecutive page numbering and agreement with any explicit page total.
 Ambiguous pages and visually identical groups are flagged for review. The
 review also distinguishes explicitly labelled covers, conductor scores,
 instrument lists and advertisements.
+
+## Score package export
+
+In the job review, open **Prepare ZIP export**, check the score metadata and
+select the parts to include. Preview the destination paths before creating the
+ZIP. Sources used for voice splitting stay in the project and are skipped by
+subsequent processing jobs. You can include any original PDF as an unchanged
+copy at the root of the ZIP alongside `manifest.json`.
+
+The default filename is `{title} - {instrument} {voice}.pdf`. Names are unique
+across registers. Transposition and clef can resolve collisions, and any
+remaining collision receives a number shown in the preview. Unmapped instruments
+use the configurable default register. Each register has one folder, and the
+default folder template is `{register}`.
+
+Enter register mappings as `Instrument = Register`, one per line, using the
+edited instrument name. Template preferences are saved in the current browser.
+Filename placeholders are `title`, `composer`, `arranger`, `instrument`,
+`register`, `voice`, `key`, `clef`, and `archive_id`. Include the instrument
+and either the title or a populated archive ID. Folder templates accept
+`register`, `title`, `composer`, `arranger`, and `archive_id`. They describe a
+single folder per register.
+
+Title and composer are written to PDF title and author metadata. Arranger and
+publisher are stored as XMP metadata. The manifest lists the metadata, each
+relative path and the optional original's SHA-256 checksum. The server uses this
+same manifest to preview paths and build the ZIP.

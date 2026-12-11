@@ -1,0 +1,284 @@
+import { useState } from "react";
+import { useMutation, useQuery } from "@tanstack/react-query";
+import { Package } from "lucide-react";
+import { useTranslation } from "react-i18next";
+import { api } from "@/lib/api";
+import type { JobResult } from "@/lib/types";
+import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
+import {
+  Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger,
+} from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
+
+const storageKey = "musheetflow.export-templates";
+const fields = ["title", "composer", "arranger", "publisher"] as const;
+type Metadata = Record<(typeof fields)[number], string>;
+type Defaults = {
+  metadata: Metadata;
+  metadata_conflicts: (keyof Metadata)[];
+  originals: { filename: string; split_source: boolean }[];
+};
+type Preferences = {
+  filename_template: string;
+  folder_template: string;
+  default_register: string;
+  registerLines: string;
+};
+type Assignment = Pick<JobResult, "instrument" | "voice" | "key" | "clef">;
+type Payload = {
+  assignments: Record<string, Assignment>;
+  options: Partial<Metadata> & Omit<Preferences, "registerLines"> & {
+    registers: Record<string, string>;
+    original_filename: string | null;
+    archive_id: string;
+  };
+};
+type Preview = {
+  preview_id: string;
+  metadata_conflicts: (keyof Metadata)[];
+  manifest: { voices: { path: string; source: string }[]; original: { path: string } | null };
+};
+
+function readPreferences(): Preferences {
+  const defaults = {
+    filename_template: "{title} - {instrument} {voice}.pdf",
+    folder_template: "{register}",
+    default_register: "Unassigned",
+    registerLines: "",
+  };
+  try {
+    const saved = JSON.parse(localStorage.getItem(storageKey) ?? "{}");
+    for (const key of Object.keys(defaults) as (keyof Preferences)[]) {
+      if (typeof saved?.[key] === "string") defaults[key] = saved[key];
+    }
+  } catch {
+    // Settings still work when browser storage is unavailable.
+  }
+  return defaults;
+}
+
+function parseRegisters(text: string) {
+  const entries: [string, string][] = [];
+  const seen = new Set<string>();
+  for (const line of text.split("\n")) {
+    if (!line.trim()) continue;
+    const [instrument, register, ...rest] = line.split("=").map((part) => part.trim());
+    const key = instrument.toLowerCase();
+    if (!instrument || !register || rest.length || seen.has(key)) return null;
+    entries.push([instrument, register]);
+    seen.add(key);
+  }
+  return Object.fromEntries(entries);
+}
+
+function apiError(error: unknown, fallback: string) {
+  const detail = (error as { response?: { data?: { detail?: unknown } } } | null)
+    ?.response?.data?.detail;
+  return typeof detail === "string" ? detail : fallback;
+}
+
+export default function ScoreExportDialog({
+  jobId, results, onComplete,
+}: {
+  jobId: string;
+  results: JobResult[];
+  onComplete: () => void;
+}) {
+  const { t } = useTranslation();
+  const [open, setOpen] = useState(false);
+  const [preferences, setPreferences] = useState(readPreferences);
+  const [metadata, setMetadata] = useState<Partial<Metadata>>({});
+  const [archiveId, setArchiveId] = useState("");
+  const [original, setOriginal] = useState("");
+  const [excluded, setExcluded] = useState<string[]>([]);
+  const [preview, setPreview] = useState<{ data: Preview; payload: Payload } | null>(null);
+  const [error, setError] = useState("");
+  const jobUrl = `/jobs/${encodeURIComponent(jobId)}`;
+  const defaults = useQuery({
+    queryKey: ["jobs", jobId, "export-defaults"],
+    queryFn: async () => (await api.get<Defaults>(`${jobUrl}/export-defaults`)).data,
+    enabled: open,
+  });
+  const previewMutation = useMutation({
+    mutationFn: async (payload: Payload) => {
+      const response = await api.post<Preview>(`${jobUrl}/export-preview`, payload);
+      return { data: response.data, payload };
+    },
+    onSuccess: (plan) => {
+      setPreview(plan);
+      try {
+        localStorage.setItem(storageKey, JSON.stringify(preferences));
+      } catch {
+        // The current export can proceed without persisted preferences.
+      }
+    },
+    onError: (cause) => setError(apiError(cause, t("scoreExport.error"))),
+  });
+  const exportMutation = useMutation({
+    mutationFn: async (plan: { data: Preview; payload: Payload }) =>
+      api.post(`${jobUrl}/finalize`, { ...plan.payload, preview_id: plan.data.preview_id }),
+    onSuccess: () => {
+      setOpen(false);
+      onComplete();
+    },
+    onError: (cause) => {
+      setPreview(null);
+      setError(apiError(cause, t("scoreExport.error")));
+    },
+  });
+  const busy = previewMutation.isPending || exportMutation.isPending;
+  const registers = parseRegisters(preferences.registerLines);
+  const metadataConflicts = preview?.data.metadata_conflicts ??
+    defaults.data?.metadata_conflicts.filter((field) => metadata[field] === undefined) ?? [];
+  const included = results.filter((result) => !excluded.includes(result.temp_file));
+  const names = new Map(results.map((result) => [result.temp_file, result.original_filename]));
+
+  function clearPreview() {
+    setPreview(null);
+    setError("");
+  }
+
+  function previewPaths() {
+    clearPreview();
+    if (!registers) return;
+    const { filename_template, folder_template, default_register } = preferences;
+    const assignments = Object.fromEntries(included.map(({ temp_file, instrument, voice, key, clef }) => [
+      temp_file, { instrument, voice, key, clef },
+    ]));
+    previewMutation.mutate({
+      assignments,
+      options: { filename_template, folder_template, default_register, ...metadata, registers, original_filename: original || null, archive_id: archiveId },
+    });
+  }
+
+  return (
+    <Dialog open={open} onOpenChange={(next) => {
+      if (busy) return;
+      clearPreview();
+      setOpen(next);
+    }}>
+      <DialogTrigger render={<Button disabled={results.length === 0}><Package />{t("scoreExport.open")}</Button>} />
+      <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-3xl">
+        <DialogHeader>
+          <DialogTitle>{t("scoreExport.open")}</DialogTitle>
+          <DialogDescription>{t("scoreExport.description")}</DialogDescription>
+        </DialogHeader>
+        <fieldset disabled={busy} className="grid gap-4">
+          <div className="grid gap-3 sm:grid-cols-2">
+            {fields.map((field) => (
+              <Label key={field} className="grid gap-1">
+                {t(`scoreExport.${field}`)}
+                <Input
+                  maxLength={500}
+                  value={metadata[field] ?? defaults.data?.metadata[field] ?? ""}
+                  onChange={(event) => {
+                    setMetadata({ ...metadata, [field]: event.target.value });
+                    clearPreview();
+                  }}
+                />
+              </Label>
+            ))}
+            <Label className="grid gap-1">
+              {t("scoreExport.archiveId")}
+              <Input maxLength={120} value={archiveId} onChange={(event) => {
+                setArchiveId(event.target.value);
+                clearPreview();
+              }} />
+            </Label>
+          </div>
+          {metadataConflicts.length > 0 && (
+            <p role="status" className="text-sm">
+              {t("scoreExport.metadataConflict", {
+                fields: metadataConflicts.map((field) => t(`scoreExport.${field}`)).join(", "),
+              })}
+            </p>
+          )}
+          <details className="space-y-3">
+            <summary className="cursor-pointer text-sm font-medium">{t("scoreExport.templates")}</summary>
+            {(["filename_template", "folder_template", "default_register"] as const).map((field) => (
+              <Label key={field} className="grid gap-1">
+                {t(`scoreExport.${field}`)}
+                <Input value={preferences[field]} maxLength={field === "default_register" ? 120 : 240}
+                  onChange={(event) => {
+                    setPreferences({ ...preferences, [field]: event.target.value });
+                    clearPreview();
+                  }}
+                />
+              </Label>
+            ))}
+            <p className="text-xs text-muted-foreground">
+              {t("scoreExport.placeholders")} <code>title, composer, arranger, instrument, register, voice, key, clef, archive_id</code>
+            </p>
+            <Label className="grid gap-1">
+              {t("scoreExport.registers")}
+              <Textarea value={preferences.registerLines} placeholder={t("scoreExport.registerExample")}
+                onChange={(event) => {
+                  setPreferences({ ...preferences, registerLines: event.target.value });
+                  clearPreview();
+                }}
+              />
+            </Label>
+            {!registers && <p role="alert" className="text-sm text-destructive">{t("scoreExport.invalidRegisters")}</p>}
+          </details>
+          <Label className="grid gap-1">
+            {t("scoreExport.original")}
+            <select className="h-9 rounded-md border bg-background p-1 text-sm" value={original}
+              onChange={(event) => {
+                setOriginal(event.target.value);
+                clearPreview();
+              }}
+            >
+              <option value="">{t("jobDetail.none")}</option>
+              {defaults.data?.originals.map((file) => <option key={file.filename}>{file.filename}</option>)}
+            </select>
+          </Label>
+          <details className="space-y-2">
+            <summary className="cursor-pointer text-sm font-medium">
+              {t("scoreExport.selected", { count: included.length, total: results.length })}
+            </summary>
+            {results.map((result) => (
+              <Label key={result.temp_file} className="gap-2">
+                <Checkbox checked={!excluded.includes(result.temp_file)}
+                  onCheckedChange={(checked) => {
+                    setExcluded((current) => checked === true
+                      ? current.filter((file) => file !== result.temp_file)
+                      : [...current, result.temp_file]);
+                    clearPreview();
+                  }}
+                />
+                <span className="break-all">{result.original_filename}</span>
+              </Label>
+            ))}
+          </details>
+        </fieldset>
+        {(error || defaults.isError) && <p role="alert" className="text-sm text-destructive">{error || t("scoreExport.error")}</p>}
+        {preview && (
+          <div className="space-y-1">
+            <h3 className="font-medium">{t("scoreExport.preview")}</h3>
+            <ul className="max-h-56 space-y-2 overflow-y-auto rounded-md border p-3 text-sm">
+              {preview.data.manifest.voices.map((voice) => (
+                <li key={voice.path}>
+                  <div className="break-all font-mono">{voice.path}</div>
+                  <div className="break-all text-xs text-muted-foreground">{names.get(voice.source)}</div>
+                </li>
+              ))}
+              {preview.data.manifest.original && <li className="break-all font-mono">{preview.data.manifest.original.path}</li>}
+              <li className="font-mono">manifest.json</li>
+            </ul>
+          </div>
+        )}
+        <DialogFooter>
+          <Button variant="outline" onClick={previewPaths} disabled={busy || included.length === 0 || !registers}>
+            {t("scoreExport.preview")}
+          </Button>
+          <Button onClick={() => preview && exportMutation.mutate(preview)} disabled={!preview || busy || metadataConflicts.length > 0}>
+            {t("scoreExport.create")}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}

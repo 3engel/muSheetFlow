@@ -69,6 +69,31 @@
     "splitVoices": "Split by voices",
     "deleted": "Files deleted successfully!"
   },
+  "scoreExport": {
+    "open": "Prepare ZIP export",
+    "description": "Check the metadata and destinations. The preview lists the actual ZIP entries.",
+    "title": "Title",
+    "composer": "Composer",
+    "arranger": "Arranger",
+    "publisher": "Publisher",
+    "archiveId": "Archive ID (optional)",
+    "templates": "Templates and registers",
+    "filename_template": "Filename template",
+    "folder_template": "Register folder template",
+    "default_register": "Register for unmapped parts",
+    "placeholders": "Put placeholders in braces.",
+    "registers": "Register mapping (instrument = register)",
+    "registerExample": "Clarinet = Woodwind\nTrumpet = Brass",
+    "invalidRegisters": "Use one unique instrument and one register name per line.",
+    "original": "Include the unchanged original in the ZIP",
+    "selected": "Select files ({{count}} of {{total}})",
+    "preview": "Preview destinations",
+    "create": "Create ZIP",
+    "metadataConflict": "Review conflicting embedded metadata: {{fields}}",
+    "error": "Could not prepare the ZIP export.",
+    "clef": "Clef",
+    "sourceFile": "Source file"
+  },
   "voiceSplit": {
     "needsReview": "Check page assignment",
     "possibleDuplicate": "Possible identical copy",
@@ -93,6 +118,7 @@
     "validationDuplicates": "Pages may only be in one group."
   },
   "upload": {
+    "error": "Could not upload the PDF.",
     "addPdfs": "Add PDFs to project",
     "title": "Upload new PDFs",
     "description": "Drag files here or select them manually.",

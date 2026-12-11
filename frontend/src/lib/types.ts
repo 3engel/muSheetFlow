@@ -22,6 +22,7 @@ export interface JobResult {
   instrument: string
   voice: string
   key: string
+  clef?: string
 }
 
 export type Project = {
