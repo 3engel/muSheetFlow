@@ -5,6 +5,7 @@ from fastapi import FastAPI, File, UploadFile, Form, Body, HTTPException
 from pathlib import Path
 from core.export_package import PackageRequest, build_export_plan, metadata_defaults, write_export_zip
 from core.project_files import pdf_filename, save_uploaded_pdf, mark_split_source, split_source_marker
+from core.voice_assignments import ConfirmedAssignment, delete_confirmed_assignment
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response
@@ -149,6 +150,8 @@ async def list_files(project_name: str):
 class VoiceGroupIn(BaseModel):
     name: str
     pages: List[int]
+    # Fields confirmed in the split dialog. Older clients send only a name.
+    assignment: Optional[ConfirmedAssignment] = None
 
 
 class SplitVoicesRequest(BaseModel):
@@ -221,6 +224,7 @@ async def delete_files(project_name: str, files: List[str] = Body(...)):
             os.remove(file_path)
             if pdf_filename(file):
                 split_source_marker(project_path, file).unlink(missing_ok=True)
+                delete_confirmed_assignment(project_path, file)
             deleted_files.append(file)
 
     return {"status": "success", "deleted_files": deleted_files}
@@ -597,9 +601,9 @@ async def update_job_language(job_id: str, payload: dict = Body(...)):
                 results = json.load(mf)
                 from core.mapping import standardize_name
 
-                # Only remap if we have raw_ocr
+                # Only remap OCR suggestions. Confirmed assignments stay as confirmed.
                 for r in results:
-                    if r.get("raw_ocr"):
+                    if r.get("raw_ocr") and r.get("assignment_source") != "confirmed":
                         info = standardize_name(r["raw_ocr"], target_language=lang)
                         r["instrument"] = info["instrument"]
                         r["voice"] = info["voice"]

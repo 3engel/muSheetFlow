@@ -23,6 +23,14 @@ export interface JobResult {
   voice: string
   key: string
   clef?: string
+  assignment_source?: "confirmed" | "ocr"
+}
+
+export type VoiceAssignment = {
+  instrument: string
+  voice: string
+  key: string
+  clef: string
 }
 
 export type Project = {

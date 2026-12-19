@@ -10,6 +10,7 @@ import fitz
 from core.mapping import load_mapping, standardize_header
 from core.processor import pdf_page_to_image, read_header_ocr
 from core.score_metadata import read_score_metadata, write_score_metadata
+from core.voice_assignments import save_confirmed_assignment
 
 
 def _format_group_name(instrument: str, voice: str, key: str) -> str:
@@ -228,6 +229,8 @@ def split_pdf_by_groups(
     """
     Write one PDF per group into output_dir. Groups may select arbitrary
     (non-contiguous) page indices. Copy the source title and author when present.
+    A group's optional ``assignment`` is stored as the confirmed assignment of
+    its PDF; the generated filename alone never counts as a confirmation.
     Returns the list of created filenames.
     """
     stem, _ = os.path.splitext(base_filename)
@@ -252,6 +255,10 @@ def split_pdf_by_groups(
                 safe_name = _sanitize_filename(g.get("name") or "Voice")
                 target = _unique_filename(output_dir, f"{stem}_{safe_name}.pdf")
                 out.save(os.path.join(output_dir, target))
+                save_confirmed_assignment(
+                    output_dir, target, g.get("assignment"),
+                    source=os.path.basename(pdf_path), pages=list(pages),
+                )
                 created.append(target)
             finally:
                 out.close()
