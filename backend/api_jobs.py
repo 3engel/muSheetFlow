@@ -1,4 +1,5 @@
 from core.project_files import pdf_filename, split_source_marker
+from core.voice_assignments import load_confirmed_assignment
 from pydantic import BaseModel
 from typing import List, Optional, Dict
 import os
@@ -77,7 +78,11 @@ def load_jobs(*, recover_interrupted=False):
 
 
 def _process_single_file(filename, project_path, job_dir, req):
-    """Process a single PDF file: render, crop, enhance, OCR, save."""
+    """Process a single PDF file: render, crop, enhance, OCR, save.
+
+    A voice confirmed in the split dialog keeps its confirmed fields, including
+    intentionally empty ones. OCR only suggests assignments for other PDFs.
+    """
     from core.processor import process_pdf_document_pct, extract_instrument_name_ocr
     import io
 
@@ -107,24 +112,30 @@ def _process_single_file(filename, project_path, job_dir, req):
 
     raw_text = ""
     mapped_info = {"instrument": "Unknown", "voice": "", "key": ""}
+    confirmed = load_confirmed_assignment(project_path, filename)
 
     if first_page_cropped is not None:
-        mapped_info, raw_text = extract_instrument_name_ocr(
-            first_page_cropped, target_language=req.target_language
-        )
+        if confirmed is None:
+            mapped_info, raw_text = extract_instrument_name_ocr(
+                first_page_cropped, target_language=req.target_language
+            )
         img_preview = io.BytesIO()
         first_page_cropped.save(img_preview, format="JPEG", quality=85)
         with open(os.path.join(job_dir, f"{uid}_thumb.jpg"), "wb") as imf:
             imf.write(img_preview.getvalue())
 
-    return {
+    result = {
         "original_filename": filename,
         "temp_file": temp_filename,
         "raw_ocr": raw_text,
         "instrument": mapped_info["instrument"],
         "voice": mapped_info["voice"],
         "key": mapped_info["key"],
+        "assignment_source": "ocr",
     }
+    if confirmed is not None:
+        result.update(confirmed, assignment_source="confirmed")
+    return result
 
 
 def background_export_task(job_id: str, project_name: str, req: ExportJobRequest):

@@ -311,6 +311,17 @@ function RouteComponent() {
                 >
                   {r.original_filename}
                 </CardTitle>
+                <span
+                  className={
+                    r.assignment_source === "confirmed"
+                      ? "text-xs text-muted-foreground"
+                      : "text-xs text-destructive"
+                  }
+                >
+                  {r.assignment_source === "confirmed"
+                    ? t("jobDetail.assignmentConfirmed")
+                    : t("jobDetail.assignmentOcr")}
+                </span>
               </CardHeader>
               <CardContent>
                 <div className="grid-cols-[minmax(100px,1fr)_90px_80px] grid gap-2">

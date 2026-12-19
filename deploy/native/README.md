@@ -107,7 +107,8 @@ werden. Das aktive Release ermittelt `readlink -f /opt/musheetflow/current`.
 
 ## Sichern und wiederherstellen
 
-`/var/lib/musheetflow` enthält Uploads, Projekteinstellungen, Instrumenten-Mapping,
+`/var/lib/musheetflow` enthält Uploads, Projekteinstellungen, bestätigte
+Stimmzuordnungen (`.voice-assignments/` im Projektordner), Instrumenten-Mapping,
 Jobdaten und ZIP-Exporte. Vor der Sicherung laufende Jobs abschliessen und die
 Anwendung stoppen. Die Konfiguration in `/etc/musheetflow` und die verwendete
 Commit-ID mit der Datensicherung aufbewahren. Exportvorlagen und Registervorgaben

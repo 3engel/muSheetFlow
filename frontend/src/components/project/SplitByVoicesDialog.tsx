@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { useMutation } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { ChevronLeft, ChevronRight, Loader2, Plus, Trash2 } from "lucide-react";
@@ -16,9 +16,9 @@ import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Checkbox } from "../ui/checkbox";
 import { Label } from "../ui/label";
-import { analyzeVoicesMutationOptions, splitVoicesMutationOptions } from "@/lib/queries";
+import { analyzeVoicesMutationOptions, mappingsQueryOptions, splitVoicesMutationOptions } from "@/lib/queries";
 import { queryClient } from "@/main";
-import type { VoiceGroup } from "@/lib/types";
+import type { VoiceAssignment, VoiceGroup } from "@/lib/types";
 
 type LocalPage = {
   page: number;
@@ -27,6 +27,7 @@ type LocalPage = {
 
 type LocalGroup = {
   name: string;
+  assignment: VoiceAssignment;
   kind?: VoiceGroup['kind'];
   review?: boolean;
   duplicate?: boolean;
@@ -34,9 +35,23 @@ type LocalGroup = {
   pages: LocalPage[];
 };
 
+const EMPTY_ASSIGNMENT: VoiceAssignment = { instrument: "", voice: "", key: "", clef: "" };
+const ASSIGNMENT_FIELDS = ["instrument", "voice", "key", "clef"] as const;
+
+function assignmentName(a: VoiceAssignment) {
+  return [a.instrument, a.voice, a.key].filter(Boolean).join(" ");
+}
+
 function toLocalGroups(groups: VoiceGroup[], duplicateGroups: Set<number>): LocalGroup[] {
   return groups.map((g, index) => ({
     name: g.name,
+    // Unresolved pages start without an instrument, so they are not sent as confirmed.
+    assignment: {
+      instrument: g.instrument === "Unknown_Instrument" ? "" : g.instrument,
+      voice: g.voice,
+      key: g.key,
+      clef: "",
+    },
     kind: g.kind,
     review: g.needs_review,
     duplicate: duplicateGroups.has(index),
@@ -67,6 +82,11 @@ export default function SplitByVoicesDialog({
 
   const analyzeMutation = useMutation(analyzeVoicesMutationOptions());
   const splitMutation = useMutation(splitVoicesMutationOptions());
+  const mappings = useQuery({ ...mappingsQueryOptions(), enabled: open });
+  const instrumentNames = useMemo(
+    () => Array.from(new Set((mappings.data ?? []).map((m) => (m as Record<string, string>)[targetLanguage] || m.English).filter(Boolean))).sort(),
+    [mappings.data, targetLanguage],
+  );
 
   useEffect(() => {
     if (!open) {
@@ -102,8 +122,18 @@ export default function SplitByVoicesDialog({
     setGroups((prev) => prev.map((g, i) => (i === groupIdx ? { ...g, name } : g)));
   };
 
+  const assignField = (groupIdx: number, field: keyof VoiceAssignment, value: string) => {
+    setGroups((prev) => prev.map((g, i) => {
+      if (i !== groupIdx) return g;
+      const assignment = { ...g.assignment, [field]: value };
+      // Keep a generated name in step with the fields; a custom name stays as typed.
+      const followsFields = g.name === assignmentName(g.assignment) || g.name === "Unknown" || !g.name.trim();
+      return { ...g, assignment, name: followsFields ? assignmentName(assignment) || g.name : g.name };
+    }));
+  };
+
   const addGroup = () => {
-    setGroups((prev) => [...prev, { name: `Voice ${prev.length + 1}`, pages: [] }]);
+    setGroups((prev) => [...prev, { name: `Voice ${prev.length + 1}`, assignment: EMPTY_ASSIGNMENT, pages: [] }]);
   };
 
   const removeGroup = (groupIdx: number) => {
@@ -113,7 +143,7 @@ export default function SplitByVoicesDialog({
       if (removed.pages.length > 0) {
         const fallbackIdx = groupIdx > 0 ? groupIdx - 1 : 0;
         if (next.length === 0) {
-          next.push({ name: removed.name, pages: removed.pages });
+          next.push({ name: removed.name, assignment: removed.assignment, pages: removed.pages });
         } else {
           next[fallbackIdx].pages.push(...removed.pages);
           next[fallbackIdx].pages.sort((a, b) => a.page - b.page);
@@ -148,6 +178,10 @@ export default function SplitByVoicesDialog({
       .map((g) => ({
         name: g.name.trim() || "Voice",
         pages: g.pages.map((p) => p.page),
+        // The server ignores an assignment without instrument; the export job then suggests one by OCR.
+        assignment: Object.fromEntries(
+          ASSIGNMENT_FIELDS.map((field) => [field, g.assignment[field].trim()]),
+        ) as VoiceAssignment,
       }));
     splitMutation.mutate(
       {
@@ -209,7 +243,22 @@ export default function SplitByVoicesDialog({
                       <Trash2 className="size-4" />
                     </Button>
                   </div>
+                  <div className="grid grid-cols-[minmax(140px,2fr)_1fr_1fr_1fr] gap-2">
+                    {ASSIGNMENT_FIELDS.map((field) => (
+                      <Input
+                        key={field}
+                        aria-label={t(`voiceSplit.fields.${field}`)}
+                        placeholder={t(`voiceSplit.fields.${field}`)}
+                        value={group.assignment[field]}
+                        list={field === "instrument" ? "voice-split-instruments" : undefined}
+                        onChange={(e) => assignField(gIdx, field, e.target.value)}
+                      />
+                    ))}
+                  </div>
                   <div className="flex flex-wrap items-center gap-3 text-sm text-muted-foreground">
+                    {!group.excluded && !group.assignment.instrument.trim() && (
+                      <span className="text-destructive">{t("voiceSplit.unconfirmed")}</span>
+                    )}
                     {group.kind && group.kind !== "part" && <span>{t(`voiceSplit.kinds.${group.kind}`)}</span>}
                     {group.review && <span>{t("voiceSplit.needsReview")}</span>}
                     {group.duplicate && <span>{t("voiceSplit.possibleDuplicate")}</span>}
@@ -268,6 +317,9 @@ export default function SplitByVoicesDialog({
                   </div>
                 </div>
               ))}
+              <datalist id="voice-split-instruments">
+                {instrumentNames.map((name) => <option key={name} value={name} />)}
+              </datalist>
               <Button variant="outline" onClick={addGroup} className="self-start">
                 <Plus className="size-4" /> {t("voiceSplit.addGroup")}
               </Button>

@@ -1,5 +1,5 @@
 import { api } from "@/lib/api";
-import { FileInfo, Job, JobResult, Mapping, Project, ProjectSettings, VoiceAnalysis, VoiceGroup } from "@/lib/types";
+import { FileInfo, Job, JobResult, Mapping, Project, ProjectSettings, VoiceAnalysis, VoiceAssignment, VoiceGroup } from "@/lib/types";
 import { queryClient } from "@/main";
 import { mutationOptions, queryOptions } from "@tanstack/react-query";
 import { toast } from "sonner";
@@ -183,7 +183,7 @@ export const splitVoicesMutationOptions = () => {
     }: {
       projectName: string;
       filename: string;
-      groups: Pick<VoiceGroup, "name" | "pages">[];
+      groups: (Pick<VoiceGroup, "name" | "pages"> & { assignment?: VoiceAssignment })[];
     }) => {
       const res = await api.post<{ status: string; created_files: string[] }>(
         `/projects/${encodeURIComponent(projectName)}/files/${encodeURIComponent(filename)}/split-voices`,

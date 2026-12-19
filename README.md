@@ -177,6 +177,20 @@ Ambiguous pages and visually identical groups are flagged for review. The
 review also distinguishes explicitly labelled covers, conductor scores,
 instrument lists and advertisements.
 
+Each group in the split dialog has fields for instrument, part number, key and
+clef. Splitting confirms these fields for the generated PDF. The processing job
+then uses the confirmed fields, including intentionally empty ones, and runs no
+instrument OCR for that PDF. The job review marks them as confirmed, and you can
+still edit them there. A group without an instrument is not confirmed, so the
+job suggests one by OCR and marks it for review. The same applies to PDFs that
+were uploaded directly or split before this feature. The group name only sets
+the generated filename.
+
+Confirmations are stored per generated PDF in the project folder under
+`.voice-assignments/`, together with the PDF's SHA-256 checksum. They survive
+restarts. A confirmation is ignored if the PDF changes, and it is removed when
+the PDF is deleted. Changing the job's output language keeps confirmed fields.
+
 ## Score package export
 
 In the job review, open **Prepare ZIP export**, check the score metadata and

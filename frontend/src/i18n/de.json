@@ -115,7 +115,14 @@
     "success": "{{count}} Stimm-PDFs erstellt.",
     "validationEmpty": "Mindestens eine Gruppe muss Seiten enthalten.",
     "validationOrphans": "{{count}} Seiten sind keiner Gruppe zugeordnet.",
-    "validationDuplicates": "Seiten dürfen nur in einer Gruppe sein."
+    "validationDuplicates": "Seiten dürfen nur in einer Gruppe sein.",
+    "fields": {
+      "instrument": "Instrument",
+      "voice": "Stimme",
+      "key": "Stimmung",
+      "clef": "Schlüssel"
+    },
+    "unconfirmed": "Ohne Instrument keine bestätigte Zuordnung – der Exportjob schlägt sie per OCR vor."
   },
   "upload": {
     "error": "Die PDF-Datei konnte nicht hochgeladen werden.",
@@ -215,7 +222,9 @@
     "previewSettingsDesc": "Einstellungen für die Vorschau-Bilder zur besseren Instrumentenzuordnung.",
     "downloadSingleVoice": "Einzelne Stimme herunterladen",
     "duplicateNamesTitle": "Warnung: Doppelte Dateinamen",
-    "duplicateNamesDesc": "Einige Dateien erzeugen denselben Export-Dateinamen. Ändern Sie Instrument, Stimme oder Tonart, um diese einzigartig zu machen."
+    "duplicateNamesDesc": "Einige Dateien erzeugen denselben Export-Dateinamen. Ändern Sie Instrument, Stimme oder Tonart, um diese einzigartig zu machen.",
+    "assignmentConfirmed": "Bestätigt in der Seitengruppierung",
+    "assignmentOcr": "OCR-Vorschlag – bitte prüfen"
   },
   "mapping": {
     "title": "Instrumente",

@@ -115,7 +115,14 @@
     "success": "{{count}} voice PDFs created.",
     "validationEmpty": "At least one group must contain pages.",
     "validationOrphans": "{{count}} pages are not assigned to any group.",
-    "validationDuplicates": "Pages may only be in one group."
+    "validationDuplicates": "Pages may only be in one group.",
+    "fields": {
+      "instrument": "Instrument",
+      "voice": "Part",
+      "key": "Key",
+      "clef": "Clef"
+    },
+    "unconfirmed": "No instrument, so nothing is confirmed – the export job will suggest one by OCR."
   },
   "upload": {
     "error": "Could not upload the PDF.",
@@ -215,7 +222,9 @@
     "previewSettingsDesc": "Settings for the preview images to better assign instruments.",
     "downloadSingleVoice": "Download single voice",
     "duplicateNamesTitle": "Duplicate file names detected",
-    "duplicateNamesDesc": "Multiple entries result in the same export filename. Please adjust instrument, voice, or key for these files to ensure they are unique."
+    "duplicateNamesDesc": "Multiple entries result in the same export filename. Please adjust instrument, voice, or key for these files to ensure they are unique.",
+    "assignmentConfirmed": "Confirmed during page grouping",
+    "assignmentOcr": "OCR suggestion – please review"
   },
   "mapping": {
     "title": "Instruments",
