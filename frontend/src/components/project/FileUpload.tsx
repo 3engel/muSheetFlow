@@ -73,6 +73,11 @@ export default function FileUpload({
         },
       });
     },
+    onError: (error) => {
+      const detail = (error as { response?: { data?: { detail?: string } } }).response?.data?.detail;
+      toast.error(detail || t("upload.error"));
+      setUploadProgress(0);
+    },
     onSuccess: () => {
       setFiles([]);
       onUploadComplete();

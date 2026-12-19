@@ -27,12 +27,20 @@ type LocalPage = {
 
 type LocalGroup = {
   name: string;
+  kind?: VoiceGroup['kind'];
+  review?: boolean;
+  duplicate?: boolean;
+  excluded?: boolean;
   pages: LocalPage[];
 };
 
-function toLocalGroups(groups: VoiceGroup[]): LocalGroup[] {
-  return groups.map((g) => ({
+function toLocalGroups(groups: VoiceGroup[], duplicateGroups: Set<number>): LocalGroup[] {
+  return groups.map((g, index) => ({
     name: g.name,
+    kind: g.kind,
+    review: g.needs_review,
+    duplicate: duplicateGroups.has(index),
+    excluded: g.kind === 'cover' || g.kind === 'instrument_list' || g.kind === 'advertisement',
     pages: g.pages.map((p, idx) => ({
       page: p,
       thumbnail: g.thumbnails[idx],
@@ -55,7 +63,6 @@ export default function SplitByVoicesDialog({
 }) {
   const { t } = useTranslation();
   const [groups, setGroups] = useState<LocalGroup[]>([]);
-  const [deleteOriginal, setDeleteOriginal] = useState(false);
   const [pageCount, setPageCount] = useState<number>(0);
 
   const analyzeMutation = useMutation(analyzeVoicesMutationOptions());
@@ -64,7 +71,6 @@ export default function SplitByVoicesDialog({
   useEffect(() => {
     if (!open) {
       setGroups([]);
-      setDeleteOriginal(false);
       setPageCount(0);
       return;
     }
@@ -72,7 +78,7 @@ export default function SplitByVoicesDialog({
       { projectName: project, filename, targetLanguage },
       {
         onSuccess: (data) => {
-          setGroups(toLocalGroups(data.groups));
+          setGroups(toLocalGroups(data.groups, new Set(data.duplicate_candidates?.flatMap((pair) => pair.groups))));
           setPageCount(data.page_count);
         },
       },
@@ -119,7 +125,7 @@ export default function SplitByVoicesDialog({
 
   const validation = useMemo(() => {
     const nonEmpty = groups.filter((g) => g.pages.length > 0);
-    if (nonEmpty.length === 0) return { ok: false, message: t("voiceSplit.validationEmpty") };
+    if (!nonEmpty.some((g) => !g.excluded)) return { ok: false, message: t("voiceSplit.validationEmpty") };
     const assigned = new Set<number>();
     let duplicate = false;
     nonEmpty.forEach((g) => {
@@ -138,7 +144,7 @@ export default function SplitByVoicesDialog({
 
   const handleSplit = () => {
     const payload = groups
-      .filter((g) => g.pages.length > 0)
+      .filter((g) => g.pages.length > 0 && !g.excluded)
       .map((g) => ({
         name: g.name.trim() || "Voice",
         pages: g.pages.map((p) => p.page),
@@ -148,7 +154,6 @@ export default function SplitByVoicesDialog({
         projectName: project,
         filename,
         groups: payload,
-        deleteOriginal,
       },
       {
         onSuccess: (data) => {
@@ -204,6 +209,20 @@ export default function SplitByVoicesDialog({
                       <Trash2 className="size-4" />
                     </Button>
                   </div>
+                  <div className="flex flex-wrap items-center gap-3 text-sm text-muted-foreground">
+                    {group.kind && group.kind !== "part" && <span>{t(`voiceSplit.kinds.${group.kind}`)}</span>}
+                    {group.review && <span>{t("voiceSplit.needsReview")}</span>}
+                    {group.duplicate && <span>{t("voiceSplit.possibleDuplicate")}</span>}
+                    <Label>
+                      <Checkbox
+                        checked={!group.excluded}
+                        onCheckedChange={(checked) => setGroups((current) => current.map((g, index) =>
+                          index === gIdx ? { ...g, excluded: checked !== true } : g,
+                        ))}
+                      />
+                      {t("voiceSplit.includeGroup")}
+                    </Label>
+                  </div>
                   <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 md:grid-cols-4">
                     {group.pages.map((p, pIdx) => (
                       <div
@@ -254,17 +273,6 @@ export default function SplitByVoicesDialog({
               </Button>
             </div>
           )}
-        </div>
-
-        <div className="flex items-center gap-2 pt-2">
-          <Checkbox
-            id="voice-split-delete-original"
-            checked={deleteOriginal}
-            onCheckedChange={(v) => setDeleteOriginal(v === true)}
-          />
-          <Label htmlFor="voice-split-delete-original">
-            {t("voiceSplit.deleteOriginal")}
-          </Label>
         </div>
 
         {!validation.ok && !isAnalyzing && groups.length > 0 && (

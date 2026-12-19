@@ -75,27 +75,6 @@ export const jobResultsMutationOptions = () => {
   })
 }
 
-export const jobFinalizeMutationOptions = () => {
-  return mutationOptions({
-    mutationFn: async ({ results, jobId }: { results: JobResult[]; jobId: string }) => {
-      const assignments: Record<string, string> = {};
-      results.forEach((r) => {
-        let finalName = (r.instrument || "Unknown").trim();
-        if (r.voice) finalName += ` ${r.voice}`;
-        if (r.key) finalName += ` ${r.key}`;
-        assignments[r.temp_file] = finalName;
-      });
-      return await api.post(`/jobs/${jobId}/finalize`, { assignments });
-    },
-    onError: (error) => {
-      console.error(error);
-      toast.error(`Fehler beim Fertigstellen des Jobs.`, {
-        description: error.message
-      });
-    }
-  })
-}
-
 export const jobDeleteMutationOptions = () => {
   return mutationOptions({
     mutationFn: (job: Job) => api.delete(`/jobs/${job.id}`),
@@ -201,16 +180,14 @@ export const splitVoicesMutationOptions = () => {
       projectName,
       filename,
       groups,
-      deleteOriginal,
     }: {
       projectName: string;
       filename: string;
       groups: Pick<VoiceGroup, "name" | "pages">[];
-      deleteOriginal: boolean;
     }) => {
       const res = await api.post<{ status: string; created_files: string[] }>(
         `/projects/${encodeURIComponent(projectName)}/files/${encodeURIComponent(filename)}/split-voices`,
-        { groups, delete_original: deleteOriginal },
+        { groups },
       );
       return res.data;
     },

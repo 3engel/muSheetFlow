@@ -18,6 +18,8 @@ RUN apt-get update && apt-get install -y \
     tesseract-ocr \
     tesseract-ocr-deu \
     tesseract-ocr-eng \
+    tesseract-ocr-ita \
+    tesseract-ocr-fra \
     libgl1 \
     libglib2.0-0 \
     && rm -rf /var/lib/apt/lists/*
@@ -36,5 +38,6 @@ LABEL org.opencontainers.image.source=https://github.com/3engel/muSheetFlow
 
 COPY backend/ .
 COPY --from=frontend-build /frontend/dist ./static
+RUN chmod -R a+rX /app
 
 CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000"]

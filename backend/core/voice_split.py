@@ -2,12 +2,14 @@ import base64
 import io
 import os
 import re
-from concurrent.futures import ThreadPoolExecutor
-from typing import Optional
+from collections import Counter
+from hashlib import sha256
 
 import fitz
 
-from core.processor import extract_instrument_name_ocr, pdf_page_to_image
+from core.mapping import load_mapping, standardize_header
+from core.processor import pdf_page_to_image, read_header_ocr
+from core.score_metadata import read_score_metadata, write_score_metadata
 
 
 def _format_group_name(instrument: str, voice: str, key: str) -> str:
@@ -32,27 +34,107 @@ def _make_thumbnail_b64(image_pil, max_width: int = 480, quality: int = 75) -> s
     return "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode("ascii")
 
 
-def _analyze_page(args):
-    pdf_path, page_idx, target_language, want_thumbnails = args
-    doc = fitz.open(pdf_path)
-    try:
-        page = doc.load_page(page_idx)
-        # 150 DPI is plenty for header OCR and keeps the call fast.
-        img = pdf_page_to_image(page, dpi=150)
-        mapped, raw_text = extract_instrument_name_ocr(
-            img, target_language=target_language
+_PAGE_NUMBER = re.compile(
+    r"(?:page|seite|pagina|p\.)\s*(\d{1,3})(?:\s*(?:/|of|von|sur|di)\s*(\d{1,3}))?"
+    r"|([1-9]\d{0,2})\s*/\s*(\d{1,3})",
+    re.IGNORECASE,
+)
+_PAGE_ROLES = {
+    "cover": {"cover", "cover page", "deckblatt", "titelseite", "copertina", "page de titre"},
+    "instrument_list": {"instrument list", "instrumentation", "instrumentenverzeichnis",
+                        "strumentazione", "liste des instruments"},
+    "advertisement": {"advertisement", "werbung", "publicité", "pubblicità"},
+}
+_UNKNOWN = ("Unknown_Instrument", "", "")
+
+
+def _pagination(text):
+    numbers = set()
+    totals = set()
+    for line in text.splitlines():
+        match = _PAGE_NUMBER.fullmatch(line.strip())
+        if match:
+            number, total, bare_number, bare_total = match.groups()
+            numbers.add(int(number or bare_number))
+            if total or bare_total:
+                totals.add(int(total or bare_total))
+    if len(numbers) != 1 or len(totals) > 1:
+        return None, None
+    number = numbers.pop()
+    total = totals.pop() if totals else None
+    return (None, None) if total is not None and number > total else (number, total)
+
+
+def _header_identity(text, target_language, mapping):
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    for kind, headings in _PAGE_ROLES.items():
+        if any(line.casefold().strip(" :.") in headings for line in lines[:2]):
+            return kind, _UNKNOWN
+    identities = {standardize_header(line, target_language, mapping) for line in lines}
+    identities.discard(None)
+    if len(identities) == 1:
+        identity = identities.pop()
+        score_names = {"Full Score", "Partitur"}
+        return ("score" if identity[0] in score_names else "part"), identity
+    return "unknown", _UNKNOWN
+
+
+def _margin_text(page, top, bottom):
+    # Text coordinates are unrotated, while the header is relative to the visible page.
+    rect = page.rect
+    return page.get_text(
+        clip=fitz.Rect(0, rect.height * top, rect.width, rect.height * bottom)
+        * page.derotation_matrix,
+        sort=True,
+    )
+
+
+def _page_evidence(page, target_language, mapping, want_thumbnail):
+    header = _margin_text(page, 0, 0.15)
+    footer = _margin_text(page, 0.92, 1)
+    number, total = _pagination(header + "\n" + footer)
+    kind, identity = _header_identity(header, target_language, mapping)
+    image = None
+    if kind == "unknown" and (not header.strip() or page.get_images()):
+        image = pdf_page_to_image(page, dpi=150)
+        ocr = read_header_ocr(image)
+        kind, identity = _header_identity(ocr, target_language, mapping)
+        number, total = _pagination(ocr + "\n" + header + "\n" + footer)
+        header = ocr or header
+    thumbnail = None
+    if want_thumbnail:
+        if image is None:
+            image = pdf_page_to_image(page, dpi=100)
+        thumbnail = _make_thumbnail_b64(image)
+    number_only = all(
+        _PAGE_NUMBER.fullmatch(line.strip()) for line in header.splitlines() if line.strip()
+    )
+    return kind, identity, number, total, number_only, " ".join(header.split()), thumbnail
+
+
+def _page_fingerprint(page):
+    pixmap = page.get_pixmap(dpi=72, colorspace=fitz.csGRAY, annots=False)
+    return (pixmap.width, pixmap.height, sha256(pixmap.samples).digest())
+
+
+def _duplicate_candidates(doc, groups):
+    labels = Counter((g["instrument"], g["voice"], g["key"]) for g in groups if g["kind"] == "part")
+    seen = {}
+    candidates = []
+    for index, group in enumerate(groups):
+        label = (group["instrument"], group["voice"], group["key"])
+        if group["kind"] != "part" or labels[label] < 2:
+            continue
+        fingerprints = tuple(
+            _page_fingerprint(doc[p])
+            for p in group["pages"]
         )
-        thumb = _make_thumbnail_b64(img) if want_thumbnails else None
-        return {
-            "page": page_idx,
-            "raw_ocr": raw_text,
-            "instrument": mapped.get("instrument", "Unknown_Instrument"),
-            "voice": mapped.get("voice", ""),
-            "key": mapped.get("key", ""),
-            "thumbnail": thumb,
-        }
-    finally:
-        doc.close()
+        signature = (label, fingerprints)
+        if signature in seen:
+            candidates.append({"groups": [seen[signature], index], "reason": "identical_rendering"})
+        else:
+            seen[signature] = index
+    return candidates
 
 
 def analyze_pdf_voices(
@@ -60,66 +142,58 @@ def analyze_pdf_voices(
     target_language: str = "Deutsch",
     include_thumbnails: bool = True,
 ) -> dict:
-    """
-    OCR each page's header, then group consecutive pages with the same
-    (instrument, voice, key) tuple. Pages that yield Unknown_Instrument
-    do NOT merge with neighbours so title/blank pages stay separate.
-    """
-    doc = fitz.open(pdf_path)
-    page_count = doc.page_count
-    doc.close()
-
-    if page_count == 0:
-        return {"groups": [], "page_count": 0}
-
-    tasks = [
-        (pdf_path, i, target_language, include_thumbnails) for i in range(page_count)
-    ]
-    with ThreadPoolExecutor(max_workers=4) as pool:
-        per_page = list(pool.map(_analyze_page, tasks))
-
-    groups: list[dict] = []
-    for entry in per_page:
-        is_unknown = entry["instrument"] == "Unknown_Instrument"
-        key_tuple = (entry["instrument"], entry["voice"], entry["key"])
-
-        merge_into_previous = (
-            not is_unknown
-            and groups
-            and not groups[-1]["_is_unknown"]
-            and groups[-1]["_key"] == key_tuple
-        )
-
-        if merge_into_previous:
-            g = groups[-1]
-            g["pages"].append(entry["page"])
-            g["raw_ocr"].append(entry["raw_ocr"])
-            if entry["thumbnail"]:
-                g["thumbnails"].append(entry["thumbnail"])
-        else:
-            groups.append(
-                {
-                    "name": _format_group_name(
-                        entry["instrument"] if not is_unknown else "Unknown",
-                        entry["voice"],
-                        entry["key"],
-                    ),
-                    "instrument": entry["instrument"],
-                    "voice": entry["voice"],
-                    "key": entry["key"],
-                    "pages": [entry["page"]],
-                    "raw_ocr": [entry["raw_ocr"]],
-                    "thumbnails": [entry["thumbnail"]] if entry["thumbnail"] else [],
-                    "_key": key_tuple,
-                    "_is_unknown": is_unknown,
-                }
+    """Group ordered, explicitly numbered continuations and flag ambiguous pages."""
+    groups = []
+    mapping = load_mapping()
+    previous_number = None
+    previous_total = None
+    with fitz.open(pdf_path) as doc:
+        for page in doc:
+            kind, identity, number, total, number_only, raw_text, thumbnail = _page_evidence(
+                page, target_language, mapping, include_thumbnails
             )
+            previous = groups[-1] if groups else None
+            same_label = previous and identity == tuple(
+                previous[field] for field in ("instrument", "voice", "key")
+            )
+            continuation = (
+                previous
+                and previous["kind"] in ("part", "score")
+                and previous_number is not None and number == previous_number + 1
+                and (previous_total is None or (number <= previous_total and total in (None, previous_total)))
+                and ((kind == previous["kind"] and same_label) or (kind == "unknown" and number_only))
+            )
+            if continuation:
+                group = previous
+            else:
+                instrument, voice, key = identity
+                group = {
+                    "name": _format_group_name(instrument if kind in ("part", "score") else "Unknown", voice, key),
+                    "kind": kind,
+                    "instrument": instrument,
+                    "voice": voice,
+                    "key": key,
+                    "pages": [],
+                    "raw_ocr": [],
+                    "thumbnails": [],
+                    "needs_review": kind == "unknown" or bool(
+                        kind in ("part", "score") and ((same_label and number != 1) or (number or 0) > 1)
+                    ),
+                }
+                groups.append(group)
 
-    for g in groups:
-        g.pop("_key", None)
-        g.pop("_is_unknown", None)
+            group["pages"].append(page.number)
+            group["raw_ocr"].append(raw_text)
+            if thumbnail:
+                group["thumbnails"].append(thumbnail)
+            previous_number = number
+            previous_total = total or (previous_total if continuation else None)
 
-    return {"groups": groups, "page_count": page_count}
+        return {
+            "groups": groups,
+            "page_count": doc.page_count,
+            "duplicate_candidates": _duplicate_candidates(doc, groups),
+        }
 
 
 _SAFE_NAME_RE = re.compile(r"[^\w\-. ]+", re.UNICODE)
@@ -153,12 +227,14 @@ def split_pdf_by_groups(
 ) -> list[str]:
     """
     Write one PDF per group into output_dir. Groups may select arbitrary
-    (non-contiguous) page indices. Returns the list of created filenames.
+    (non-contiguous) page indices. Copy the source title and author when present.
+    Returns the list of created filenames.
     """
     stem, _ = os.path.splitext(base_filename)
     created: list[str] = []
     src = fitz.open(pdf_path)
     try:
+        voice_metadata = read_score_metadata(src)
         for g in groups:
             pages = g.get("pages") or []
             if not pages:
@@ -169,6 +245,9 @@ def split_pdf_by_groups(
                 for p in pages:
                     if 0 <= p < src.page_count:
                         out.insert_pdf(src, from_page=p, to_page=p)
+
+                if voice_metadata:
+                    write_score_metadata(out, voice_metadata)
 
                 safe_name = _sanitize_filename(g.get("name") or "Voice")
                 target = _unique_filename(output_dir, f"{stem}_{safe_name}.pdf")

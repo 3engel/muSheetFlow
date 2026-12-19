@@ -1,7 +1,10 @@
 import PIL.Image
 
 PIL.Image.MAX_IMAGE_PIXELS = None
-from fastapi import FastAPI, File, UploadFile, Form, Body
+from fastapi import FastAPI, File, UploadFile, Form, Body, HTTPException
+from pathlib import Path
+from core.export_package import PackageRequest, build_export_plan, metadata_defaults, write_export_zip
+from core.project_files import pdf_filename, save_uploaded_pdf, mark_split_source, split_source_marker
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response
@@ -15,7 +18,7 @@ from datetime import datetime
 
 # Wir importieren hier die existierende Logik für das Overlay
 from core.processor import generate_overlay
-from api_jobs import jobs_db, OUTPUT_DIR, background_export_task
+from api_jobs import jobs_db, OUTPUT_DIR, background_export_task, load_jobs, save_job_meta, write_job_json
 
 DATA_DIR = os.getenv("DATA_DIR", "../data")
 OUTPUT_DIR = os.path.join(DATA_DIR, "exports")
@@ -27,21 +30,7 @@ os.makedirs(OUTPUT_DIR, exist_ok=True)
 import json, os
 
 
-def _load_jobs():
-    if not os.path.exists(OUTPUT_DIR):
-        return
-    for job_id in os.listdir(OUTPUT_DIR):
-        if os.path.isdir(os.path.join(OUTPUT_DIR, job_id)):
-            meta_path = os.path.join(OUTPUT_DIR, job_id, "job_meta.json")
-            if os.path.exists(meta_path):
-                with open(meta_path, "r") as mf:
-                    try:
-                        jobs_db[job_id] = json.load(mf)
-                    except:
-                        pass
-
-
-_load_jobs()
+load_jobs(recover_interrupted=True)
 
 
 app = FastAPI(title="muSheetFlow API")
@@ -117,9 +106,14 @@ async def upload_files(project_name: str, files: List[UploadFile] = File(...)):
 
     saved_files = []
     for file in files:
-        file_path = os.path.join(project_path, file.filename)
-        with open(file_path, "wb") as buffer:
-            shutil.copyfileobj(file.file, buffer)
+        if not pdf_filename(file.filename):
+            raise HTTPException(400, "A PDF filename is required")
+        try:
+            save_uploaded_pdf(file.file, Path(project_path) / file.filename)
+        except FileExistsError:
+            raise HTTPException(409, f"A file named {file.filename} already exists")
+        except (ValueError, RuntimeError):
+            raise HTTPException(400, f"{file.filename} is not a readable PDF")
         saved_files.append(file.filename)
 
     return {"status": "success", "saved_files": saved_files}
@@ -133,13 +127,14 @@ async def list_files(project_name: str):
 
     files = []
     for f in os.listdir(project_path):
-        if not f.endswith(".pdf"):
+        if not pdf_filename(f):
             continue
 
         file_path = os.path.join(project_path, f)
         files.append(
             {
                 "filename": f,
+                "split_source": split_source_marker(project_path, f).is_file(),
                 "size": os.path.getsize(file_path),
                 "created_at": datetime.fromtimestamp(
                     os.path.getctime(file_path)
@@ -158,7 +153,7 @@ class VoiceGroupIn(BaseModel):
 
 class SplitVoicesRequest(BaseModel):
     groups: List[VoiceGroupIn]
-    delete_original: bool = False
+    delete_original: bool = False  # Accepted for compatibility with existing clients.
 
 
 @app.post("/projects/{project_name}/files/{filename}/analyze-voices")
@@ -189,6 +184,10 @@ async def split_voices(
 ):
     from core.voice_split import split_pdf_by_groups
 
+    if req.delete_original:
+        raise HTTPException(400, "Splitting retains the original PDF")
+    if not pdf_filename(filename):
+        raise HTTPException(400, "A PDF filename is required")
     project_path = os.path.join(UPLOAD_DIR, project_name)
     pdf_path = os.path.join(project_path, filename)
     if not os.path.exists(pdf_path):
@@ -202,11 +201,8 @@ async def split_voices(
             output_dir=project_path,
             base_filename=filename,
         )
-        if req.delete_original and created:
-            try:
-                os.remove(pdf_path)
-            except OSError:
-                pass
+        if created:
+            mark_split_source(project_path, filename)
         return {"status": "success", "created_files": created}
     except Exception as e:
         return Response(status_code=500, content=str(e))
@@ -223,6 +219,8 @@ async def delete_files(project_name: str, files: List[str] = Body(...)):
         file_path = os.path.join(project_path, file)
         if os.path.exists(file_path):
             os.remove(file_path)
+            if pdf_filename(file):
+                split_source_marker(project_path, file).unlink(missing_ok=True)
             deleted_files.append(file)
 
     return {"status": "success", "deleted_files": deleted_files}
@@ -239,7 +237,7 @@ async def get_overlay(
     if not os.path.exists(project_path):
         return Response(status_code=404)
 
-    pdf_files = [f for f in os.listdir(project_path) if f.endswith(".pdf")]
+    pdf_files = [f for f in os.listdir(project_path) if pdf_filename(f)]
     pdf_files.sort()
 
     if single_file and pdf_files:
@@ -294,7 +292,7 @@ async def batch_preview(project_name: str, req: BatchPreviewRequest):
     if not os.path.exists(project_path):
         return {"error": "Project not found"}
 
-    pdf_files = [f for f in os.listdir(project_path) if f.endswith(".pdf")]
+    pdf_files = [f for f in os.listdir(project_path) if pdf_filename(f)]
     results = []
 
     for filename in sorted(pdf_files):
@@ -352,18 +350,6 @@ from api_jobs import ExportJobRequest, background_export_task, jobs_db, OUTPUT_D
 import uuid
 
 
-def _save_job_meta(job_id: str):
-    import json
-    import os
-    from api_jobs import OUTPUT_DIR, jobs_db
-
-    job_dir = os.path.join(OUTPUT_DIR, job_id)
-    os.makedirs(job_dir, exist_ok=True)
-    meta_path = os.path.join(job_dir, "job_meta.json")
-    with open(meta_path, "w") as mf:
-        json.dump(jobs_db.get(job_id, {}), mf, indent=2)
-
-
 @app.post("/projects/{project_name}/export")
 async def start_export(
     project_name: str, req: ExportJobRequest, background_tasks: BackgroundTasks
@@ -377,7 +363,7 @@ async def start_export(
         "total": 0,
         "target_language": req.target_language,
     }
-    _save_job_meta(job_id)
+    save_job_meta(job_id)
     background_tasks.add_task(background_export_task, job_id, project_name, req)
     return {"job_id": job_id}
 
@@ -413,7 +399,7 @@ async def list_jobs():
 
 @app.put("/jobs")
 async def refresh_jobs():
-    _load_jobs()
+    load_jobs()
     return {"status": "success", "message": "Jobs refreshed from disk"}
 
 
@@ -463,7 +449,7 @@ async def download_single_job_file(job_id: str, temp_file: str, instrument: str)
     pdf_doc = fitz.open(src_pdf)
     metadata = pdf_doc.metadata
     
-    metadata["title"] = project_name
+    metadata["title"] = metadata.get("title") or project_name
     metadata["subject"] = safe_instrument
     metadata["keywords"] = safe_instrument
     
@@ -580,7 +566,7 @@ async def list_projects():
     for d in os.listdir(UPLOAD_DIR):
         d_path = os.path.join(UPLOAD_DIR, d)
         if os.path.isdir(d_path):
-            file_count = len([f for f in os.listdir(d_path) if f.endswith(".pdf")])
+            file_count = len([f for f in os.listdir(d_path) if pdf_filename(f)])
             projects.append({"name": d, "file_count": file_count})
     projects.sort(key=lambda x: x["name"])
     return projects
@@ -601,7 +587,7 @@ async def update_job_language(job_id: str, payload: dict = Body(...)):
         return Response(status_code=404)
 
     jobs_db[job_id]["target_language"] = lang
-    _save_job_meta(job_id)
+    save_job_meta(job_id)
 
     # re-map existing results!
     res_path = os.path.join(OUTPUT_DIR, job_id, "results.json")
@@ -619,8 +605,7 @@ async def update_job_language(job_id: str, payload: dict = Body(...)):
                         r["voice"] = info["voice"]
                         r["key"] = info["key"]
 
-                with open(res_path, "w") as out_mf:
-                    json.dump(results, out_mf, indent=2)
+                write_job_json(res_path, results)
             except Exception as e:
                 print("Failed to map", e)
     return {"status": "success", "language": lang}
@@ -634,8 +619,7 @@ async def save_job_results(job_id: str, payload: list = Body(...)):
     if job_id not in jobs_db:
         return Response(status_code=404)
     res_path = os.path.join(OUTPUT_DIR, job_id, "results.json")
-    with open(res_path, "w") as f:
-        json.dump(payload, f, indent=2)
+    write_job_json(res_path, payload)
     return {"status": "success"}
 
 
@@ -654,52 +638,63 @@ async def get_job_results(job_id: str):
     return []
 
 
-@app.post("/jobs/{job_id}/finalize")
-async def finalize_job(job_id: str, payload: dict):
-    # payload is {"assignments": {"file.pdf": "Trumpet 1 Bb"}}
-    from api_jobs import OUTPUT_DIR, jobs_db
-    import os, zipfile, shutil
-
+def _job_package_paths(job_id):
     if job_id not in jobs_db:
-        return Response(status_code=404)
+        raise HTTPException(404, "Job not found")
+    job = jobs_db[job_id]
+    return job, Path(OUTPUT_DIR) / job_id, Path(UPLOAD_DIR) / job["project"]
 
-    job_dir = os.path.join(OUTPUT_DIR, job_id)
-    project_name = jobs_db[job_id]["project"]
 
-    zip_path = os.path.join(OUTPUT_DIR, f"{project_name}_export_{job_id[:8]}.zip")
+@app.get("/jobs/{job_id}/export-defaults")
+async def job_export_defaults(job_id: str):
+    job, job_dir, project_dir = _job_package_paths(job_id)
+    filenames = sorted(path.name for path in job_dir.iterdir()
+                       if pdf_filename(path.name) and path.is_file()) if job_dir.is_dir() else []
+    metadata, conflicts = metadata_defaults(job["project"], job_dir, filenames)
+    originals = sorted(
+        ({"filename": path.name, "split_source": split_source_marker(project_dir, path.name).is_file()}
+         for path in project_dir.iterdir() if pdf_filename(path.name) and path.is_file()),
+        key=lambda file: (not file["split_source"], file["filename"]),
+    ) if project_dir.is_dir() else []
+    return {"metadata": metadata, "metadata_conflicts": conflicts, "originals": originals}
 
-    _ALLOWED_PUNCT = set(" -_.,()'+")
-    with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zipf:
-        for temp_file, instr in payload.get("assignments", {}).items():
-            src_pdf = os.path.join(job_dir, temp_file)
-            if os.path.exists(src_pdf):
-                safe_instrument = "".join(
-                    c for c in instr if c.isalpha() or c.isdigit() or c in _ALLOWED_PUNCT
-                ).strip()
-                if not safe_instrument:
-                    safe_instrument = "Unknown"
-                
-                
-                pdf_doc = fitz.open(src_pdf)
-                metadata = pdf_doc.metadata
-                metadata["title"] = project_name
-                
-                metadata["subject"] = safe_instrument
-                metadata["keywords"] = safe_instrument
-                pdf_doc.set_metadata(metadata)
-                
-                pdf_doc.saveIncr()
-                pdf_doc.close()
-                
-                target_filename = f"{project_name} - {safe_instrument}.pdf"
-                
-                zipf.write(src_pdf, target_filename)
 
-    jobs_db[job_id]["status"] = "completed"
-    jobs_db[job_id]["result_file"] = f"{project_name}_export_{job_id[:8]}.zip"
-    _save_job_meta(job_id)
+def _plan_job_package(job_id, request):
+    job, job_dir, project_dir = _job_package_paths(job_id)
+    try:
+        preview = build_export_plan(job["project"], job_dir, project_dir, request)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    return job, job_dir, project_dir, preview
 
-    return {"status": "success", "file": jobs_db[job_id]["result_file"]}
+
+@app.post("/jobs/{job_id}/export-preview")
+async def preview_job_export(job_id: str, request: PackageRequest):
+    return _plan_job_package(job_id, request)[3]
+
+
+@app.post("/jobs/{job_id}/finalize")
+async def finalize_job(job_id: str, request: PackageRequest):
+    job, job_dir, project_dir, preview = _plan_job_package(job_id, request)
+    # The historical API accepted assignment strings without a preview.
+    legacy = request.options == PackageRequest(assignments={}).options and all(
+        isinstance(assignment, str) for assignment in request.assignments.values()
+    )
+    if (request.preview_id is not None or not legacy) and request.preview_id != preview["preview_id"]:
+        raise HTTPException(409, "Preview the current export paths before finalizing")
+
+    if not legacy and preview["metadata_conflicts"]:
+        raise HTTPException(422, "Confirm conflicting embedded metadata before finalizing")
+
+    zip_name = f"export-{job_id}.zip"
+    try:
+        write_export_zip(Path(OUTPUT_DIR) / zip_name, job_dir, project_dir, preview["manifest"])
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    job["status"] = "completed"
+    job["result_file"] = zip_name
+    save_job_meta(job_id)
+    return {"status": "success", "file": zip_name}
 
 
 @app.delete("/jobs/{job_id}")
@@ -713,7 +708,7 @@ async def delete_job(job_id: str):
 
     # try to delete zip
     for f in os.listdir(OUTPUT_DIR):
-        if f.endswith(f"{job_id[:8]}.zip"):
+        if f == f"export-{job_id}.zip" or f.endswith(f"{job_id[:8]}.zip"):
             try:
                 os.remove(os.path.join(OUTPUT_DIR, f))
             except:

@@ -22,6 +22,7 @@ export interface JobResult {
   instrument: string
   voice: string
   key: string
+  clef?: string
 }
 
 export type Project = {
@@ -32,11 +33,14 @@ export type Project = {
 
 export type FileInfo = {
   filename: string
+  split_source?: boolean
   size: number
   created_at: string
 }
 
 export type VoiceGroup = {
+  kind?: "part" | "score" | "cover" | "instrument_list" | "advertisement" | "unknown"
+  needs_review?: boolean
   name: string
   instrument: string
   voice: string
@@ -47,6 +51,7 @@ export type VoiceGroup = {
 }
 
 export type VoiceAnalysis = {
+  duplicate_candidates?: { groups: number[]; reason: string }[]
   groups: VoiceGroup[]
   page_count: number
 }

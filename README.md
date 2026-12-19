@@ -8,6 +8,7 @@ A full-stack application for processing and organizing music sheet documents. It
 - **OCR instrument extraction** — Automatically detect instrument names from sheet headers (English, German, Italian)
 - **Page transformations** — Rotation, splitting (left/right pages), cropping, deskewing, formatting, and contrast enhancement
 - **Instrument mapping** — Standardize multilingual instrument names with key and voice detection
+- **Voice splitting** — Review page groups and create separate PDFs that retain the source PDF's embedded title and author when available
 - **Overlay generation** — Visual comparison of multiple score versions
 - **Export pipeline** — Generate enhanced PDFs with searchable text layers
 - **Job tracking** — Background processing with real-time progress monitoring
@@ -25,7 +26,7 @@ A full-stack application for processing and organizing music sheet documents. It
 ### Prerequisites
 
 - Docker & Docker Compose **or**
-- Python 3.x + Node.js 18+ + Tesseract OCR (`apt install tesseract-ocr tesseract-ocr-deu tesseract-ocr-ita`)
+- Python 3.x + Node.js 18+ + Tesseract OCR (`apt install tesseract-ocr tesseract-ocr-deu tesseract-ocr-ita tesseract-ocr-fra`)
 
 ### Run with Docker (production)
 
@@ -101,6 +102,14 @@ Or start both at once:
 cd frontend && npm run start-all
 ```
 
+### Backend Tests
+
+Install `backend/requirements.txt`, then run the tests from `backend/`:
+
+```bash
+python -m unittest discover -s tests -v
+```
+
 ## Project Structure
 
 ```
@@ -137,3 +146,54 @@ muSheetFlow/
 5. **Enhance** — Dynamic contrast optimization
 6. **OCR** — Extract instrument name from the top section of each page
 7. **Reconstruct** — Embed images into PDF with searchable text layer
+
+## Local voice-analysis benchmark
+
+From `backend/`, run `python benchmark_voices.py /path/to/score.pdf --language English`.
+The command prints JSON with the page count, detected parts and groups, unknown
+pages, possible duplicates and processing time. Page indices are zero-based.
+
+Use `--expected /path/to/reference.json` to count pages requiring a correction.
+The reference must assign every page exactly once, using the same labels as the
+selected language. A page counts once if its label or its ordered group differs.
+Without a reference, the correction count is `null`.
+
+```json
+{"groups":[{"instrument":"Clarinet","voice":"2","key":"Bb","pages":[0,1]}]}
+```
+
+Keep real score PDFs and their evaluation files outside the repository.
+
+Voice analysis uses the PDF header text when available and falls back to local
+Tesseract for image-based pages. A continuation without an instrument heading
+requires consecutive page numbering and agreement with any explicit page total.
+Ambiguous pages and visually identical groups are flagged for review. The
+review also distinguishes explicitly labelled covers, conductor scores,
+instrument lists and advertisements.
+
+## Score package export
+
+In the job review, open **Prepare ZIP export**, check the score metadata and
+select the parts to include. Preview the destination paths before creating the
+ZIP. Sources used for voice splitting stay in the project and are skipped by
+subsequent processing jobs. You can include any original PDF as an unchanged
+copy at the root of the ZIP alongside `manifest.json`.
+
+The default filename is `{title} - {instrument} {voice}.pdf`. Names are unique
+across registers. Transposition and clef can resolve collisions, and any
+remaining collision receives a number shown in the preview. Unmapped instruments
+use the configurable default register. Each register has one folder, and the
+default folder template is `{register}`.
+
+Enter register mappings as `Instrument = Register`, one per line, using the
+edited instrument name. Template preferences are saved in the current browser.
+Filename placeholders are `title`, `composer`, `arranger`, `instrument`,
+`register`, `voice`, `key`, `clef`, and `archive_id`. Include the instrument
+and either the title or a populated archive ID. Folder templates accept
+`register`, `title`, `composer`, `arranger`, and `archive_id`. They describe a
+single folder per register.
+
+Title and composer are written to PDF title and author metadata. Arranger and
+publisher are stored as XMP metadata. The manifest lists the metadata, each
+relative path and the optional original's SHA-256 checksum. The server uses this
+same manifest to preview paths and build the ZIP.
